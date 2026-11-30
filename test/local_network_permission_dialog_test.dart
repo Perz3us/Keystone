@@ -2,23 +2,20 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/widgets/local_network_permission_dialog.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/widgets/local_network_permission_dialog.dart';
 
 void main() {
   Future<List<bool?>> open(WidgetTester t, {bool denied = false}) async {
     final results = <bool?>[];
     await t.pumpWidget(
       MaterialApp(
-        theme: KeystoneTheme.buildDarkTheme(),
+        theme: keystoneDark(),
         home: Scaffold(
           body: Builder(
             builder: (context) => ElevatedButton(
               onPressed: () async => results.add(
-                await LocalNetworkPermissionDialog.show(
-                  context,
-                  isPermanentlyDenied: denied,
-                ),
+                await showLocalNetworkSheet(context, blocked: denied),
               ),
               child: const Text('Open'),
             ),

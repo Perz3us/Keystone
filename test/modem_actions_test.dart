@@ -4,11 +4,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_actions.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_controls.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_pages.dart';
+import 'noobwrt/noob_fakes.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:keystone/modules/noobwrt/modem/modem_actions.dart';
+import 'package:keystone/modules/noobwrt/modem/modem_controls.dart';
+import 'package:keystone/modules/noobwrt/modem/modem_pages.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class _Fake implements ModemControls {
   _Fake({
@@ -70,7 +72,7 @@ Future<void> _pump(
 ) async {
   await t.pumpWidget(
     MaterialApp(
-      theme: KeystoneTheme.buildDarkTheme(),
+      theme: keystoneDark(),
       home: Scaffold(
         body: SingleChildScrollView(
           child: ModemActions(controls: c, online: o),
@@ -127,7 +129,7 @@ void main() {
     await t.tap(find.text('Check and fix'));
     await t.pumpAndSettle();
     expect(find.text('Checking the connection'), findsOneWidget);
-    expect(find.byIcon(Icons.close), findsWidgets);
+    expect(find.byIcon(LucideIcons.x), findsWidgets);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(c.restarts, 0);
     await t.tap(find.text('Close'));
@@ -146,7 +148,7 @@ void main() {
       await t.pumpWidget(const SizedBox());
       await t.pumpWidget(
         MaterialApp(
-          theme: KeystoneTheme.buildDarkTheme(),
+          theme: keystoneDark(),
           home: Scaffold(
             body: ModemActions(
               controls: _Fake(),
@@ -187,17 +189,21 @@ void main() {
   testWidgets('a modem page follows live data and skips empty rows', (t) async {
     final live = ValueNotifier('B3');
     await t.pumpWidget(
-      MaterialApp(
-        theme: KeystoneTheme.buildDarkTheme(),
-        home: Scaffold(
-          body: ModemPageRow(
-            title: 'Towers',
-            subtitle: 'x',
-            live: live,
-            children: (_) => valueRows('Carriers', Icons.abc, [
-              ('Primary', live.value),
-              ('Cell ID', null),
-            ]),
+      noobScope(
+        child: MaterialApp(
+          theme: keystoneDark(),
+          home: Scaffold(
+            body: ModemPageRow(
+              icon: LucideIcons.radioTower,
+              title: 'Towers',
+              subtitle: 'x',
+              screen: 'module:test',
+              live: live,
+              children: (_) => valueRows('Carriers', Icons.abc, [
+                ('Primary', live.value),
+                ('Cell ID', null),
+              ]),
+            ),
           ),
         ),
       ),
@@ -223,7 +229,7 @@ void main() {
     late StateSetter flip;
     await t.pumpWidget(
       MaterialApp(
-        theme: KeystoneTheme.buildDarkTheme(),
+        theme: keystoneDark(),
         home: StatefulBuilder(
           builder: (_, set) {
             flip = set;

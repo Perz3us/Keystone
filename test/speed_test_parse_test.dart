@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/screens/speed/speed_test.dart';
+import 'package:keystone/screens/speed/speed_test.dart';
 
 const _start =
     '{"type":"testStart","isp":"Bharti Airtel","interface":{"externalIp":"1.2.3.4"},'
@@ -122,5 +122,20 @@ void main() {
       server: 'Jio · Colombo',
     );
     expect(SpeedResult.fromJson(r.toJson()).server, 'Jio · Colombo');
+  });
+
+  test('history entries carry the router, old ones load without it', () {
+    final withRouter = SpeedResult(
+      at: DateTime.utc(2026),
+      downMbps: 1,
+      upMbps: 2,
+      routerId: 'http://10.0.0.1-root',
+    );
+    final json = withRouter.toJson();
+    expect(json['router'], 'http://10.0.0.1-root');
+    expect(SpeedResult.fromJson(json).routerId, 'http://10.0.0.1-root');
+    final old = Map<String, Object?>.of(json)..remove('router');
+    expect(SpeedResult.fromJson(old).routerId, isNull);
+    expect(SpeedResult.fromJson(old).upMbps, 2);
   });
 }

@@ -1,0 +1,4 @@
+{
+ "code": 0,
+ "stdout": "/dev/mtdblock24: UUID=\"1750865788\" VERSION=\"1\" TYPE=\"ubi\"\n/dev/ubiblock0_1: UUID=\"478d4fca-554bfd46-c0d5be0b-fdf8722c\" VERSION=\"4.0\" MOUNT=\"/rom\" TYPE=\"squashfs\"\n/dev/ubi0_2: UUID=\"3a2b88a6-dc44-4286-b3f3-b5a2e93ea82b\" VERSION=\"w5r0\" MOUNT=\"/overlay\" TYPE=\"ubifs\"\n"
+}

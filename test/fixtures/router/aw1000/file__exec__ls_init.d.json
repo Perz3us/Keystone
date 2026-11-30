@@ -1,0 +1,4 @@
+{
+ "code": 0,
+ "stdout": "5gmodem-antenna\n5gmodem-btnleds\n5gmodem-gpsfeed\n5gmodem-leds\n5gmodem-mm-inhibit\n5gmodem-sessionwatch\n5gmodem-sms-notify\n5gmodem-usbports\naria2\nauto-pci-cell\navahi-daemon\naw1000-voice-sms\nbandix\nboot\nbootcount\ncpufreq2\ncron\ndbus\ndns2tcp\ndnsmasq\ndone\ndownloads\ndropbear\netherwake\nfirewall\nfrpc\nfstab\nfxsd\ngpio_switch\nhaproxy\nhd-idle\nhev-socks5-tunnel\nkeystone-alerts\nkeystone-cellguard\nkeystone-devices\nkeystone-history\nled\nledstatus\nlog\nmicrosocks\nmodem-tune\nmodemmanager\nmsipd\nmwan3\nnetspeedtest\nnetwork\nnlbwmon\nodhcpd\nopenssl\nopenvpn\npacket_steering\npasswall2\npasswall2_server\nqbittorrent\nradius\nrpcd\nsamba4\nsing-box\nsmp_affinity\nsqm\nsysctl\nsysfixtime\nsysntpd\nsystem\ntailscale\nttyd\nubihealthd\nucitrack\nuhttpd\numount\nurandom_seed\nurngd\nusbmode\nvnstat\nvnstat_backup\nwatchcat\nwpad\nwsdd2\nxray\n"
+}

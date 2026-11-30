@@ -1,25 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-import '../../../services/app_update.dart';
+import 'package:keystone/utils/app_update.dart';
+import '../noob_rpc.dart';
 import 'addons.dart';
 import 'experimental.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-class AddonsScreen extends StatefulWidget {
-  const AddonsScreen({super.key, required this.app, this.addons});
-  final AppState app;
+class AddonsScreen extends ConsumerStatefulWidget {
+  const AddonsScreen({super.key, this.addons});
   final List<Addon>? addons;
 
   @override
-  State<AddonsScreen> createState() => _AddonsScreenState();
+  ConsumerState<AddonsScreen> createState() => _AddonsScreenState();
 }
 
-class _AddonsScreenState extends State<AddonsScreen> {
-  late final List<Addon> _addons = widget.addons ?? addonsFor(widget.app);
+class _AddonsScreenState extends ConsumerState<AddonsScreen> {
+  late final List<Addon> _addons =
+      widget.addons ??
+      addonsFor(noobBus(ref), write: ref.read(writeQueueProvider).run);
   List<AddonStatus>? _status;
   bool? _beta;
   int _run = 0;
@@ -35,7 +39,7 @@ class _AddonsScreenState extends State<AddonsScreen> {
 
   Future<void> _check() async {
     final run = ++_run;
-    final id = widget.app.selectedRouter?.id;
+    final id = ref.read(activeRouterIdProvider);
     final all = await Future.wait([
       for (final a in _addons) addonStatus(a.helper),
     ]);
@@ -138,6 +142,7 @@ class _AddonsScreenState extends State<AddonsScreen> {
         ],
         const SizedBox(height: 24),
         KsSwitchRow(
+          leading: const Icon(LucideIcons.flaskConical),
           title: 'Show beta add-ons',
           subtitle: 'Try new add-ons and updates early',
           value: beta ?? false,

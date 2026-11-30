@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "id": "logs",
+    "configs": {},
+    "status": {
+      "lines": [
+        { "ts": 1800000000, "level": "info", "source": "kernel", "text": "Test log line one" },
+        { "ts": 1800000060, "level": "warn", "source": "cron", "text": "Test log line two" }
+      ],
+      "count": 2
+    }
+  }
+}

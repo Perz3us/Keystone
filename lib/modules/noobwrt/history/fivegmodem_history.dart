@@ -2,7 +2,7 @@
 
 import 'dart:convert';
 
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
 import '../noob_rpc.dart';
 import 'history_data.dart';
@@ -87,30 +87,29 @@ List<SimTraffic> parseTraffic(
 
 class FiveGModemHistory implements HistorySource {
   FiveGModemHistory(
-    this.app, {
+    this.bus, {
     Future<String> Function(List<String> args)? stats,
     Future<String> Function(String path)? readFile,
     DateTime Function()? now,
-  }) : _stats = stats ?? _exec(app),
-       _read = readFile ?? ((p) => noobReadFile(app, p)),
+  }) : _stats = stats ?? _exec(bus),
+       _read = readFile ?? ((p) => noobReadFile(bus, p)),
        _now = now ?? DateTime.now;
 
-  final AppState app;
+  final Ubus bus;
   final Future<String> Function(List<String> args) _stats;
   final Future<String> Function(String path) _read;
   final DateTime Function() _now;
 
-  static Future<String> Function(List<String>) _exec(AppState app) =>
-      (args) async {
-        final r = await noobCall(app, 'file', 'exec', {
-          'command': '/usr/share/5gmodem/stats.sh',
-          'params': args,
-        });
-        if (r['code'] is int && r['code'] != 0) {
-          throw NoobRpcError('${r['stdout'] ?? 'Error ${r['code']}'}');
-        }
-        return '${r['stdout'] ?? ''}'.trim();
-      };
+  static Future<String> Function(List<String>) _exec(Ubus bus) => (args) async {
+    final r = await noobCall(bus, 'file', 'exec', {
+      'command': '/usr/share/5gmodem/stats.sh',
+      'params': args,
+    });
+    if (r['code'] is int && r['code'] != 0) {
+      throw NoobRpcError('${r['stdout'] ?? 'Error ${r['code']}'}');
+    }
+    return '${r['stdout'] ?? ''}'.trim();
+  };
 
   Future<Map<String, dynamic>> _json(List<String> args) async {
     final j = jsonDecode(await _stats(args));

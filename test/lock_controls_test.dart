@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import 'package:keystone/core/net/errors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/cellular/cell_guard.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/cellular/cellular_data.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/cellular/lock_controls.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/cellular/preferred_towers.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
-import 'package:yet_another_luci_app/models/router.dart' as model;
-import 'package:yet_another_luci_app/services/interfaces/api_service_interface.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/modules/noobwrt/cellular/cell_guard.dart';
+import 'package:keystone/modules/noobwrt/cellular/cellular_data.dart';
+import 'package:keystone/modules/noobwrt/cellular/lock_controls.dart';
+import 'package:keystone/modules/noobwrt/cellular/preferred_towers.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
 
-class _FakeApp extends Fake implements AppState {}
+class _FakeApp extends Fake implements Ubus {}
 
-class _ExecApi extends Fake implements IApiService {
+class _ExecApi {
   _ExecApi({
     this.refuse = false,
     this.busy = false,
@@ -24,7 +23,6 @@ class _ExecApi extends Fake implements IApiService {
   final String stamp;
   final sent = <String>[];
 
-  @override
   Future<dynamic> call(
     String ipAddress,
     String sysauth,
@@ -92,24 +90,34 @@ class _ExecApi extends Fake implements IApiService {
   }
 }
 
-class _ExecApp extends Fake implements AppState {
+class _ExecApp implements Ubus {
   _ExecApp([_ExecApi? api]) : api = api ?? _ExecApi();
   final _ExecApi api;
 
   @override
-  IApiService get apiService => api;
+  Future<Map<String, Object?>> call(
+    String object,
+    String method,
+    Map<String, Object?> params, {
+    Duration? timeout,
+  }) async {
+    final r = await api.call(
+      '',
+      '',
+      false,
+      object: object,
+      method: method,
+      params: params,
+    );
+    if (r is List && r.isNotEmpty && r[0] != 0) {
+      throw CoreError.fromUbusStatus(r[0] as int);
+    }
+    final data = r is List && r.length > 1 ? r[1] : null;
+    return data is Map ? Map<String, Object?>.from(data) : const {};
+  }
 
   @override
-  String get sysauth => 'x';
-
-  @override
-  model.Router get selectedRouter => model.Router(
-    id: 'r',
-    ipAddress: '192.168.1.1',
-    username: 'root',
-    password: '',
-    useHttps: false,
-  );
+  Future<Map<String, Object?>> list(String object) async => const {};
 }
 
 class _FakeTowers extends PreferredTowers {
@@ -183,7 +191,7 @@ Future<void> _pump(
 }) async {
   await t.pumpWidget(
     MaterialApp(
-      theme: KeystoneTheme.buildDarkTheme(),
+      theme: keystoneDark(),
       home: Scaffold(
         body: SingleChildScrollView(
           child: LockControls(
@@ -485,7 +493,7 @@ void main() {
     expect(lock.lte, 'PCI 152 · EARFCN 1725');
     expect(app.api.sent, ['jsonrefresh', 'json']);
     expect(
-      FiveGModemLocks(_ExecApp(_ExecApi(stamp: ''))).cellLock(),
+      FiveGModemLocks((_ExecApp(_ExecApi(stamp: '')))).cellLock(),
       throwsA(isA<CellLockUnsupported>()),
     );
   });
@@ -533,7 +541,7 @@ void main() {
     final locks = _FakeLocks();
     await t.pumpWidget(
       MaterialApp(
-        theme: KeystoneTheme.buildDarkTheme(),
+        theme: keystoneDark(),
         home: Scaffold(
           body: SingleChildScrollView(child: LockControls(locks: locks)),
         ),

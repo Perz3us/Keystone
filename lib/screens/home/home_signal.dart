@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_metrics.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/signal_overview.dart';
-import 'package:yet_another_luci_app/screens/home/home_prefs.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/noobwrt/modem/modem_metrics.dart';
+import 'package:keystone/modules/noobwrt/modem/signal_overview.dart';
+import 'package:keystone/screens/home/home_prefs.dart';
+
+final homeSignal = ValueNotifier<SignalOverview?>(null);
 
 class SignalBars extends StatelessWidget {
   const SignalBars(this.bars, {super.key, required this.color});
@@ -80,7 +82,10 @@ class SignalReadings extends StatelessWidget {
             TextSpan(
               children: [
                 TextSpan(text: '$name  ', style: KeystoneType.caption(ks.mu)),
-                TextSpan(text: _n(v), style: KeystoneType.caption(q.tone(ks))),
+                TextSpan(
+                  text: _n(v),
+                  style: KeystoneType.figures(KeystoneType.caption(ks.tx2)),
+                ),
               ],
             ),
             semanticsLabel: '$name $v ${_word(q)}'.trimRight(),
@@ -91,7 +96,7 @@ class SignalReadings extends StatelessWidget {
       for (final i in SignalItem.values)
         if (items.contains(i))
           ?switch (i) {
-            SignalItem.type => text(signal.type, strong: true),
+            SignalItem.type => _type(ks),
             SignalItem.operatorName => text(signal.operatorName),
             SignalItem.rsrp => reading('RSRP', signal.rsrp, signal.rsrpQuality),
             SignalItem.sinr => reading('SINR', signal.sinr, signal.sinrQuality),
@@ -100,6 +105,35 @@ class SignalReadings extends StatelessWidget {
             SignalItem.width => text(signal.totalWidth),
           },
     ];
+  }
+
+  Widget? _type(KeystoneColors ks) {
+    final type = signal.type;
+    if (type == null) return null;
+    final q = signal.rsrpQuality;
+    final bars = signal.bars;
+    final tone = q == SignalQuality.unknown ? ks.mu : q.tone(ks);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            type,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: KeystoneType.bodyStrong(ks.tx).copyWith(fontSize: 14),
+          ),
+        ),
+        if (bars != null) ...[
+          const SizedBox(width: 6),
+          SignalBars(bars, color: q.fill(ks)),
+        ],
+        if (_word(q).isNotEmpty) ...[
+          const SizedBox(width: 4),
+          Text(_word(q).toLowerCase(), style: KeystoneType.caption(tone)),
+        ],
+      ],
+    );
   }
 
   @override

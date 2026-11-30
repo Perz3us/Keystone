@@ -1,5 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+AppBar _ksBar(KeystoneColors ks, {Widget? title, List<Widget>? actions}) =>
+    AppBar(
+      backgroundColor: ks.bg,
+      surfaceTintColor: Colors.transparent,
+      foregroundColor: ks.tx,
+      centerTitle: false,
+      titleSpacing: title == null ? null : 0,
+      title: title,
+      actions: actions,
+    );
+
+class KsSpinner extends StatelessWidget {
+  const KsSpinner({super.key, this.size = 16});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: size,
+    height: size,
+    child: const CircularProgressIndicator(strokeWidth: 2),
+  );
+}
+
+class KsLabelled extends StatelessWidget {
+  const KsLabelled(this.label, this.child, {super.key, this.gap = 6});
+
+  final String label;
+  final Widget child;
+  final double gap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: KeystoneType.secondary(context.ks.tx2)),
+        SizedBox(height: gap),
+        child,
+      ],
+    ),
+  );
+}
 
 class KsPage extends StatelessWidget {
   const KsPage({
@@ -30,27 +79,145 @@ class KsPage extends StatelessWidget {
         ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-          children: [
-            KsTitle(title, subtitle: subtitle),
-            ...children!,
-          ],
+          children: ksRise([KsTitle(title, subtitle: subtitle), ...children!]),
         );
     if (onRefresh != null) {
       content = RefreshIndicator(onRefresh: onRefresh!, child: content);
     }
-    return Scaffold(
-      backgroundColor: ks.bg,
-      appBar: AppBar(
-        backgroundColor: ks.bg,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: ks.tx,
-        titleSpacing: 0,
-        title: Text(back, style: KeystoneType.body(ks.mu)),
-        actions: actions,
-      ),
-      body: SafeArea(top: false, child: content),
+    return _Risen(
+      builder: (risen) {
+        final still = MediaQuery.disableAnimationsOf(context);
+        final time = Duration(milliseconds: still ? 0 : 200);
+        return Scaffold(
+          backgroundColor: ks.bg,
+          appBar: PreferredSize(
+            preferredSize: const Size.fromHeight(kToolbarHeight),
+            child: AnimatedContainer(
+              duration: time,
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: ks.line.withValues(alpha: risen ? 1 : 0),
+                  ),
+                ),
+              ),
+              child: _ksBar(
+                ks,
+                title: AnimatedSwitcher(
+                  duration: time,
+                  switchInCurve: Curves.easeOutQuart,
+                  layoutBuilder: (top, rest) => Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [...rest, ?top],
+                  ),
+                  child: risen && body == null
+                      ? Text(
+                          title,
+                          key: const ValueKey(1),
+                          overflow: TextOverflow.ellipsis,
+                          style: KeystoneType.bodyStrong(ks.tx),
+                        )
+                      : Text(
+                          back,
+                          key: const ValueKey(0),
+                          style: KeystoneType.body(ks.mu),
+                        ),
+                ),
+                actions: actions,
+              ),
+            ),
+          ),
+          body: SafeArea(top: false, child: content),
+        );
+      },
     );
   }
+}
+
+class _Risen extends StatefulWidget {
+  const _Risen({required this.builder});
+  final Widget Function(bool risen) builder;
+
+  @override
+  State<_Risen> createState() => _RisenState();
+}
+
+class _RisenState extends State<_Risen> {
+  bool _risen = false;
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollUpdateNotification>(
+        onNotification: (n) {
+          // 48 is roughly where the large title slides under the bar.
+          final risen = n.depth == 0 && n.metrics.axis == Axis.vertical
+              ? n.metrics.pixels > 48
+              : _risen;
+          if (risen != _risen) setState(() => _risen = risen);
+          return false;
+        },
+        child: widget.builder(_risen),
+      );
+}
+
+List<Widget> ksRise(List<Widget> children) => [
+  for (final (i, c) in children.indexed)
+    // Keyed rows keep their state when rows above them come and go.
+    _Rise(i, key: c.key == null ? null : ObjectKey(c.key), child: c),
+];
+
+class _Rise extends StatefulWidget {
+  const _Rise(this.index, {super.key, required this.child});
+  final int index;
+  final Widget child;
+
+  @override
+  State<_Rise> createState() => _RiseState();
+}
+
+class _RiseState extends State<_Rise> with SingleTickerProviderStateMixin {
+  late final _delay = 28 * widget.index;
+  late final _c = AnimationController(
+    vsync: this,
+    duration: Duration(milliseconds: 280 + _delay),
+  );
+  late final _t = CurvedAnimation(
+    parent: _c,
+    curve: Interval(_delay / (280 + _delay), 1, curve: Curves.easeOutQuart),
+  );
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    // Rows past the first screenful, or built later by scrolling, appear settled.
+    if (widget.index >= 8 || MediaQuery.disableAnimationsOf(context)) {
+      _c.value = 1;
+    } else {
+      _c.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: _t,
+    child: AnimatedBuilder(
+      animation: _t,
+      builder: (_, child) => Transform.translate(
+        offset: Offset(0, 12 * (1 - _t.value)),
+        child: child,
+      ),
+      child: widget.child,
+    ),
+  );
 }
 
 class KsTitle extends StatelessWidget {
@@ -62,15 +229,14 @@ class KsTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final ks = context.ks;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(top: 8, bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 4,
         children: [
-          Text(title, style: KeystoneType.title(ks.tx)),
-          if (subtitle != null) ...[
-            const SizedBox(height: 4),
-            Text(subtitle!, style: KeystoneType.secondary(ks.mu)),
-          ],
+          Text(title, style: KeystoneType.headline(ks.tx)),
+          if (subtitle case final sub?)
+            Text(sub, style: KeystoneType.secondary(ks.mu)),
         ],
       ),
     );
@@ -86,10 +252,17 @@ class KsSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final ks = context.ks;
     return Padding(
-      padding: const EdgeInsets.only(top: 24, bottom: 6),
+      padding: const EdgeInsets.only(top: 24, bottom: 2),
       child: Row(
         children: [
-          Expanded(child: Text(title, style: KeystoneType.bodyStrong(ks.tx))),
+          Expanded(
+            child: Text(
+              title,
+              style: KeystoneType.caption(
+                ks.mu,
+              ).copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
           ?trailing,
         ],
       ),
@@ -125,25 +298,33 @@ class KsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    final showChevron = chevron ?? (onTap != null && trailing == null);
+    final showChevron = chevron ?? false;
     return InkWell(
       onTap: onTap,
       child: Container(
         constraints: const BoxConstraints(minHeight: 56),
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 8),
         decoration: BoxDecoration(
           border: Border(bottom: BorderSide(color: ks.line)),
         ),
         child: Row(
           children: [
-            if (leading != null) ...[leading!, const SizedBox(width: 14)],
+            if (leading != null) ...[
+              IconTheme.merge(
+                data: IconThemeData(size: 22, color: ks.tx2),
+                child: leading!,
+              ),
+              const SizedBox(width: 12),
+            ],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     title,
-                    style: KeystoneType.body(danger ? ks.bad : ks.tx),
+                    style: KeystoneType.body(
+                      danger ? ks.bad : ks.tx,
+                    ).copyWith(fontSize: 17),
                   ),
                   if (subtitle != null && subtitle!.isNotEmpty)
                     Text(
@@ -152,13 +333,13 @@ class KsRow extends StatelessWidget {
                       overflow: subtitleLines == null
                           ? null
                           : TextOverflow.ellipsis,
-                      style: KeystoneType.caption(subtitleColor ?? ks.mu),
+                      style: KeystoneType.secondary(subtitleColor ?? ks.mu),
                     ),
                 ],
               ),
             ),
             if (trailing != null) ...[const SizedBox(width: 12), trailing!],
-            if (showChevron) Icon(Icons.chevron_right_rounded, color: ks.mu),
+            if (showChevron) Icon(LucideIcons.chevronRight, color: ks.mu),
           ],
         ),
       ),
@@ -171,6 +352,7 @@ class KsSwitchRow extends StatelessWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.leading,
     required this.value,
     this.onChanged,
     this.busy = false,
@@ -178,6 +360,7 @@ class KsSwitchRow extends StatelessWidget {
 
   final String title;
   final String? subtitle;
+  final Widget? leading;
   final bool value;
   final ValueChanged<bool>? onChanged;
   final bool busy;
@@ -185,60 +368,40 @@ class KsSwitchRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return KsRow(
+      leading: leading,
       title: title,
       subtitle: subtitle,
       onTap: onChanged == null || busy ? null : () => onChanged!(!value),
       chevron: false,
       trailing: busy
-          ? const SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
+          ? const KsSpinner(size: 22)
           : Switch(value: value, onChanged: onChanged),
     );
   }
 }
 
 class KsChip extends StatelessWidget {
-  const KsChip(
-    this.label, {
-    super.key,
-    required this.selected,
-    this.many = false,
-    this.onTap,
-  });
+  const KsChip(this.label, {super.key, required this.selected, this.onTap});
   final String label;
   final bool selected;
-
-  // Several can be on at once, so it looks on like a switch does.
-  final bool many;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
+    final (text, edge) = selected ? (ks.tx, ks.ac) : (ks.tx2, ks.line);
     return ChoiceChip(
       label: Text(label),
       selected: selected,
       showCheckmark: false,
       onSelected: onTap == null ? null : (_) => onTap!(),
       labelStyle: KeystoneType.secondary(
-        !selected
-            ? ks.tx2
-            : many
-            ? ks.tx
-            : ks.bg,
-      ),
-      selectedColor: many ? ks.acSoft : ks.tx,
+        text,
+      ).copyWith(fontSize: 15, fontWeight: selected ? FontWeight.w600 : null),
+      selectedColor: ks.acSoft,
+      disabledColor: selected ? ks.acSoft : ks.node,
       backgroundColor: ks.node,
-      side: BorderSide(
-        color: !selected
-            ? ks.line
-            : many
-            ? ks.ac
-            : ks.tx,
-      ),
+      side: BorderSide(color: edge),
       shape: const StadiumBorder(),
     );
   }
@@ -288,7 +451,9 @@ InputDecoration ksInput(BuildContext context, {String? hint, Widget? prefix}) {
     hintStyle: KeystoneType.body(ks.mu),
     prefixIcon: prefix,
     filled: true,
-    fillColor: ks.node,
+    fillColor: Theme.of(context).brightness == Brightness.dark
+        ? Color.lerp(ks.sheet, ks.line, .5)!
+        : ks.node,
     border: border(ks.line),
     enabledBorder: border(ks.line),
     focusedBorder: border(ks.ac),
@@ -308,7 +473,7 @@ class KsSearchField extends StatelessWidget {
       decoration: ksInput(
         context,
         hint: hint,
-        prefix: Icon(Icons.search_rounded, color: context.ks.mu),
+        prefix: Icon(LucideIcons.search, color: context.ks.mu),
       ),
     );
   }
@@ -358,14 +523,18 @@ Future<bool> ksConfirm(
   required String body,
   required String action,
   bool danger = false,
+  bool dismissible = true,
 }) async {
   final ks = context.ks;
   final ok = await showDialog<bool>(
     context: context,
+    barrierDismissible: dismissible,
     builder: (c) => AlertDialog(
       backgroundColor: ks.sheet,
       title: Text(title, style: KeystoneType.sheetTitle(ks.tx)),
-      content: Text(body, style: KeystoneType.body(ks.tx2)),
+      content: SingleChildScrollView(
+        child: Text(body, style: KeystoneType.body(ks.tx2)),
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(c, false),
@@ -387,9 +556,23 @@ Future<bool> ksConfirm(
 void ksSay(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
-Future<T?> ksSheet<T>(BuildContext context, WidgetBuilder builder) =>
-    showModalBottomSheet<T>(
-      context: context,
+Future<T?> ksSheet<T>(
+  BuildContext context,
+  WidgetBuilder builder, {
+  ValueListenable<bool>? hold,
+}) {
+  final navigator = Navigator.of(context);
+  final words = MaterialLocalizations.of(context);
+  return navigator.push(
+    _SheetRoute<T>(
+      hold: hold,
+      capturedThemes: InheritedTheme.capture(
+        from: context,
+        to: navigator.context,
+      ),
+      barrierLabel: words.scrimLabel,
+      barrierOnTapHint: words.scrimOnTapHint(words.bottomSheetLabel),
+      modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
@@ -409,7 +592,38 @@ Future<T?> ksSheet<T>(BuildContext context, WidgetBuilder builder) =>
           child: builder(c),
         ),
       ),
-    );
+    ),
+  );
+}
+
+class _SheetRoute<T> extends ModalBottomSheetRoute<T> {
+  _SheetRoute({
+    this.hold,
+    required super.builder,
+    super.capturedThemes,
+    super.barrierLabel,
+    super.barrierOnTapHint,
+    super.modalBarrierColor,
+    required super.isScrollControlled,
+    super.useSafeArea,
+    super.showDragHandle,
+    super.backgroundColor,
+    super.shape,
+  });
+
+  final ValueListenable<bool>? hold;
+
+  @override
+  RoutePopDisposition get popDisposition =>
+      hold?.value == true ? RoutePopDisposition.doNotPop : super.popDisposition;
+
+  @override
+  bool didPop(T? result) {
+    if (hold?.value != true) return super.didPop(result);
+    controller?.forward();
+    return false;
+  }
+}
 
 class KsField extends StatelessWidget {
   const KsField({
@@ -442,32 +656,25 @@ class KsField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: KeystoneType.secondary(ks.tx2)),
-          const SizedBox(height: 6),
-          TextFormField(
-            controller: controller,
-            validator: validator,
-            onChanged: onChanged,
-            obscureText: obscure,
-            enabled: enabled,
-            keyboardType: keyboardType,
-            maxLines: obscure ? 1 : maxLines,
-            autovalidateMode: AutovalidateMode.onUserInteraction,
-            style: KeystoneType.body(ks.tx),
-            decoration: ksInput(context, hint: hint).copyWith(
-              suffixIcon: suffix,
-              helperText: help,
-              helperMaxLines: 3,
-              helperStyle: KeystoneType.caption(ks.mu),
-              errorMaxLines: 3,
-            ),
-          ),
-        ],
+    return KsLabelled(
+      label,
+      TextFormField(
+        controller: controller,
+        validator: validator,
+        onChanged: onChanged,
+        obscureText: obscure,
+        enabled: enabled,
+        keyboardType: keyboardType,
+        maxLines: obscure ? 1 : maxLines,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        style: KeystoneType.body(ks.tx),
+        decoration: ksInput(context, hint: hint).copyWith(
+          suffixIcon: suffix,
+          helperText: help,
+          helperMaxLines: 3,
+          helperStyle: KeystoneType.caption(ks.mu),
+          errorMaxLines: 3,
+        ),
       ),
     );
   }
@@ -493,38 +700,31 @@ class KsChoice<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final ks = context.ks;
     final known = options.any((o) => o.$1 == value);
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: KeystoneType.secondary(ks.tx2)),
-          const SizedBox(height: 6),
-          DropdownButtonFormField<T>(
-            initialValue: known ? value : null,
-            isExpanded: true,
-            dropdownColor: ks.sheet,
-            borderRadius: BorderRadius.circular(14),
-            style: KeystoneType.body(ks.tx),
-            decoration: ksInput(context).copyWith(
-              helperText: help,
-              helperMaxLines: 3,
-              helperStyle: KeystoneType.caption(ks.mu),
+    return KsLabelled(
+      label,
+      DropdownButtonFormField<T>(
+        initialValue: known ? value : null,
+        isExpanded: true,
+        dropdownColor: ks.sheet,
+        borderRadius: BorderRadius.circular(14),
+        style: KeystoneType.body(ks.tx),
+        decoration: ksInput(context).copyWith(
+          helperText: help,
+          helperMaxLines: 3,
+          helperStyle: KeystoneType.caption(ks.mu),
+        ),
+        items: [
+          for (final (v, l) in options)
+            DropdownMenuItem(
+              value: v,
+              child: Text(l, overflow: TextOverflow.ellipsis),
             ),
-            items: [
-              for (final (v, l) in options)
-                DropdownMenuItem(
-                  value: v,
-                  child: Text(l, overflow: TextOverflow.ellipsis),
-                ),
-            ],
-            onChanged: onChanged == null
-                ? null
-                : (v) {
-                    if (v != null) onChanged!(v);
-                  },
-          ),
         ],
+        onChanged: onChanged == null
+            ? null
+            : (v) {
+                if (v != null) onChanged!(v);
+              },
       ),
     );
   }
@@ -538,9 +738,11 @@ class KsSegmented<T> extends StatelessWidget {
     required this.options,
     required this.onChanged,
     this.help,
+    this.showLabel = true,
   });
 
   final String label;
+  final bool showLabel;
   final T value;
   final List<(T, String)> options;
   final ValueChanged<T> onChanged;
@@ -553,13 +755,13 @@ class KsSegmented<T> extends StatelessWidget {
     final track = dark ? ks.bg : ks.tint;
     final thumb = dark ? ks.line : ks.node;
     final i = options.indexWhere((o) => o.$1 == value);
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Column(
+    Widget labelled(Widget child) => showLabel
+        ? KsLabelled(label, gap: 8, child)
+        : Semantics(label: label, container: true, child: child);
+    return labelled(
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: KeystoneType.secondary(ks.tx2)),
-          const SizedBox(height: 8),
           Container(
             height: 46,
             padding: const EdgeInsets.all(3),
@@ -701,23 +903,15 @@ class KsFormPage extends StatelessWidget {
       canPop: !busy,
       child: Scaffold(
         backgroundColor: ks.bg,
-        appBar: AppBar(
-          backgroundColor: ks.bg,
-          surfaceTintColor: Colors.transparent,
-          foregroundColor: ks.tx,
+        appBar: _ksBar(
+          ks,
           actions: [
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: FilledButton(
                 key: actionKey,
                 onPressed: busy ? null : onAction,
-                child: busy
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(action),
+                child: busy ? const KsSpinner() : Text(action),
               ),
             ),
           ],
@@ -728,10 +922,10 @@ class KsFormPage extends StatelessWidget {
             key: formKey,
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 40),
-              children: [
+              children: ksRise([
                 KsTitle(title, subtitle: subtitle),
                 ...children,
-              ],
+              ]),
             ),
           ),
         ),

@@ -2,8 +2,8 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/sqm/models/sqm_telemetry.dart';
-import 'package:yet_another_luci_app/modules/sqm/screens/sqm_screen.dart';
+import 'package:keystone/modules/sqm/screens/sqm_screen.dart';
+import 'package:keystone/modules/sqm/sqm_models.dart';
 
 void main() {
   test('speeds read back in plain Mbps', () {
@@ -13,20 +13,8 @@ void main() {
   });
 
   test('the health line says what the queue is doing', () {
-    SqmQueueTelemetry t(int backlog, int dropped) => SqmQueueTelemetry(
-      interfaceName: 'eth1',
-      qdisc: 'cake',
-      root: true,
-      sentBytes: 0,
-      sentPackets: 0,
-      droppedPackets: dropped,
-      overlimits: 0,
-      requeues: 0,
-      backlogBytes: 0,
-      backlogPackets: backlog,
-      rawOutput: '',
-      timestamp: DateTime(2026),
-    );
+    SqmReading t(int backlog, int dropped) =>
+        SqmReading('cake', backlog, dropped);
     expect(sqmHealthLine(null), isNull);
     expect(sqmHealthLine(t(0, 0)), 'Nothing waiting');
     expect(
@@ -110,7 +98,7 @@ void main() {
     await tester.pumpWidget(
       wrap(view(down: TextEditingController(text: '85'), offloading: true)),
     );
-    expect(find.textContaining('Fast-path offloading is on'), findsOneWidget);
+    expect(find.textContaining('Fast path is on'), findsOneWidget);
     expect(find.text('Turn it off'), findsOneWidget);
   });
 }

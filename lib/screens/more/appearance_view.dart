@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class AppearanceView extends StatelessWidget {
   const AppearanceView({
@@ -89,8 +90,8 @@ class AppearanceView extends StatelessWidget {
                       ),
                       Icon(
                         font == current
-                            ? Icons.radio_button_checked_rounded
-                            : Icons.radio_button_off_rounded,
+                            ? LucideIcons.circleDot
+                            : LucideIcons.circle,
                         color: font == current ? ks.ac : ks.line,
                       ),
                     ],

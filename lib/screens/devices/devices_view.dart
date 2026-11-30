@@ -1,34 +1,51 @@
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/models/client.dart';
-import 'package:yet_another_luci_app/utils/client_naming_helper.dart';
-import 'package:yet_another_luci_app/screens/devices/device_info.dart';
+import 'package:keystone/core/model/devices.dart';
+import 'package:keystone/core/model/enums.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/screens/devices/device_client.dart';
+import 'package:keystone/screens/devices/device_info.dart';
+import 'package:keystone/screens/devices/device_view.dart';
+import 'package:keystone/screens/home/home_signal.dart';
+import 'package:keystone/utils/client_naming_helper.dart';
+import 'package:keystone/widgets/keystone/router_drawing.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-enum _Filter { all, wifi, wired }
+enum _Kind { all, wifi, wired }
+
+typedef _Row = ({Device device, String name});
+
+const _flat = OutlineInputBorder(
+  borderRadius: BorderRadius.all(Radius.circular(12)),
+  borderSide: BorderSide.none,
+);
 
 class DevicesView extends StatefulWidget {
   const DevicesView({
     super.key,
     required this.routerName,
-    required this.clients,
+    this.model,
+    required this.devices,
     required this.pausedMacs,
-    this.loading = false,
-    this.onRouterMenu,
     required this.onOpen,
     required this.onResume,
+    this.loading = false,
+    this.unreachable = false,
+    this.notice,
+    this.resuming = const {},
+    this.onRouterMenu,
     this.onAllDetails,
     this.onRefresh,
+    this.onRetry,
   });
 
   final String routerName;
-
-  final List<Client> clients;
-  final Set<String> pausedMacs;
-  final bool loading;
-  final VoidCallback? onRouterMenu;
-  final ValueChanged<Client> onOpen;
-  final ValueChanged<Client> onResume;
-  final VoidCallback? onAllDetails;
+  final String? model;
+  final List<Device> devices;
+  final Set<String> pausedMacs, resuming;
+  final ValueChanged<Device> onOpen, onResume;
+  final bool loading, unreachable;
+  final String? notice;
+  final VoidCallback? onRouterMenu, onAllDetails, onRetry;
   final Future<void> Function()? onRefresh;
 
   @override
@@ -36,284 +53,364 @@ class DevicesView extends StatefulWidget {
 }
 
 class _DevicesViewState extends State<DevicesView> {
-  _Filter _filter = _Filter.all;
-  String _search = '';
-  bool _searching = false;
+  var _kind = _Kind.all;
+  var _query = '';
 
-  bool _wifi(Client c) => c.connectionType == ConnectionType.wireless;
+  bool _matches(Device d, _Row row) {
+    final wifi = d.conn == ConnKind.wifi;
+    if (_kind == _Kind.wifi && !wifi) return false;
+    if (_kind == _Kind.wired && wifi) return false;
+    if (_query.isEmpty) return true;
+    final q = _query.toLowerCase();
+    return row.name.toLowerCase().contains(q) ||
+        (d.ipv4 ?? '').contains(q) ||
+        (d.mac ?? '').toLowerCase().contains(q);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final ks = context.ks;
-    final all = widget.clients;
-    final shown = all.where((c) {
-      if (_filter == _Filter.wifi && !_wifi(c)) return false;
-      if (_filter == _Filter.wired && _wifi(c)) return false;
-      if (_search.isEmpty) return true;
-      final q = _search.toLowerCase();
-      return c.displayName.toLowerCase().contains(q) ||
-          c.ipAddress.contains(q) ||
-          c.macAddress.toLowerCase().contains(q);
-    }).toList();
-    final g = DeviceGroups.from(shown, widget.pausedMacs);
-    final inUse = all.fold<double>(0, (s, c) => s + deviceMbps(c));
-    final wifi = all.where(_wifi).length;
-
-    final list = ListView(
+    final pal = context.ks;
+    final all = widget.devices;
+    final rows = <Device, _Row>{};
+    for (final d in all) {
+      rows[d] = (device: d, name: nameOf(d));
+    }
+    final groups = DeviceGroups.from(
+      [
+        for (final d in all)
+          if (_matches(d, rows[d]!)) d,
+      ],
+      widget.pausedMacs,
+      nameOf: (d) => rows[d]!.name,
+    );
+    final busy = all.where((d) => deviceMbps(d) >= 0.1).length;
+    final wifiCount = all.where((d) => d.conn == ConnKind.wifi).length;
+    final body = ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: widget.onRouterMenu,
-                  style: TextButton.styleFrom(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(44, 44),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          widget.routerName,
-                          overflow: TextOverflow.ellipsis,
-                          style: KeystoneType.bodyStrong(
-                            ks.tx,
-                          ).copyWith(fontSize: 18),
-                        ),
-                      ),
-                      Icon(Icons.expand_more_rounded, size: 20, color: ks.mu),
-                    ],
-                  ),
+        _top(pal),
+        const SizedBox(height: 8),
+        Text('Devices', style: KeystoneType.headline(pal.tx)),
+        const SizedBox(height: 4),
+        Text(
+          '${all.length} online · $busy using data now',
+          style: KeystoneType.secondary(pal.mu),
+        ),
+        if (widget.notice != null) QuietNote(widget.notice!),
+        const SizedBox(height: 16),
+        _searchBox(pal),
+        const SizedBox(height: 10),
+        _segments(pal, [
+          (_Kind.all, 'All ${all.length}'),
+          (_Kind.wifi, 'Wi-Fi $wifiCount'),
+          (_Kind.wired, 'Wired ${all.length - wifiCount}'),
+        ]),
+        if (all.isEmpty) _empty(pal),
+        ..._block(pal, 'Weak signal', groups.weak, rows),
+        ..._block(pal, 'Using data now', groups.using, rows),
+        ..._block(pal, 'Quiet', groups.quiet, rows),
+        ..._block(pal, 'Paused', groups.paused, rows, stopped: true),
+        if (widget.onAllDetails != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: widget.onAllDetails,
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(44, 44),
+                ),
+                child: Text(
+                  'All device details',
+                  style: KeystoneType.body(pal.ac),
                 ),
               ),
             ),
-            IconButton(
-              tooltip: 'Search',
-              onPressed: () => setState(() {
-                _searching = !_searching;
-                if (!_searching) _search = '';
-              }),
-              icon: Icon(
-                _searching ? Icons.close_rounded : Icons.search_rounded,
-                color: ks.mu,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Text('Devices', style: KeystoneType.title(ks.tx)),
-        const SizedBox(height: 4),
-        Text(
-          '${all.length} online · ${inUse.toStringAsFixed(1)} Mbps in use',
-          style: KeystoneType.secondary(ks.mu),
-        ),
-        if (_searching) ...[
-          const SizedBox(height: 12),
-          TextField(
-            autofocus: true,
-            onChanged: (v) => setState(() => _search = v.trim()),
-            style: KeystoneType.body(ks.tx),
-            decoration: InputDecoration(
-              hintText: 'Name, address or MAC',
-              filled: true,
-              fillColor: ks.node,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide(color: ks.line),
-              ),
-            ),
           ),
-        ],
-        const SizedBox(height: 14),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _chip(ks, _Filter.all, 'All ${all.length}'),
-            _chip(ks, _Filter.wifi, 'Wi-Fi $wifi'),
-            _chip(ks, _Filter.wired, 'Wired ${all.length - wifi}'),
-          ],
-        ),
-        const SizedBox(height: 8),
-        if (all.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 32),
-            child: Text(
-              widget.loading
-                  ? 'Looking for devices…'
-                  : 'No devices are connected.',
-              style: KeystoneType.body(ks.mu),
-            ),
-          ),
-        ..._section(ks, 'Using the most', g.using),
-        ..._section(ks, 'Quiet', g.quiet),
-        ..._section(ks, 'Paused', g.paused, paused: true),
-        if (widget.onAllDetails != null) ...[
-          const SizedBox(height: 16),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: widget.onAllDetails,
-              style: TextButton.styleFrom(
-                padding: EdgeInsets.zero,
-                minimumSize: const Size(44, 44),
-              ),
-              child: Text(
-                'All device details',
-                style: KeystoneType.body(ks.ac),
-              ),
-            ),
-          ),
-        ],
       ],
     );
-
+    final refresh = widget.onRefresh;
     return SafeArea(
       bottom: false,
-      child: widget.onRefresh == null
-          ? list
-          : RefreshIndicator(onRefresh: widget.onRefresh!, child: list),
+      child: refresh == null
+          ? body
+          : RefreshIndicator(onRefresh: refresh, child: body),
     );
   }
 
-  Widget _chip(KeystoneColors ks, _Filter f, String label) {
-    final on = _filter == f;
-    return Material(
-      color: on ? ks.tx : ks.tint,
-      shape: const StadiumBorder(),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: () => setState(() => _filter = f),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Center(
-              widthFactor: 1,
-              child: Text(
-                label,
-                style: KeystoneType.secondary(
-                  on ? ks.bg : ks.tx2,
-                ).copyWith(fontWeight: FontWeight.w500),
-              ),
+  Widget _top(KeystoneColors pal) => Align(
+    alignment: Alignment.centerLeft,
+    child: TextButton(
+      onPressed: widget.onRouterMenu,
+      style: TextButton.styleFrom(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(44, 44),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.model != null) ...[
+            ExcludeSemantics(
+              child: RouterDrawing(model: widget.model, width: 18),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: Text(
+              widget.routerName,
+              overflow: TextOverflow.ellipsis,
+              style: KeystoneType.bodyStrong(pal.tx).copyWith(fontSize: 17),
             ),
           ),
-        ),
+          Icon(LucideIcons.chevronDown, size: 20, color: pal.mu),
+        ],
+      ),
+    ),
+  );
+
+  Widget _searchBox(KeystoneColors pal) => TextField(
+    onChanged: (v) => setState(() => _query = v.trim()),
+    style: KeystoneType.body(pal.tx),
+    decoration: InputDecoration(
+      hintText: 'Search by name or address',
+      hintStyle: KeystoneType.body(pal.mu),
+      prefixIcon: Icon(LucideIcons.search, color: pal.mu),
+      filled: true,
+      fillColor: pal.tint,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(vertical: 12),
+      border: _flat,
+      enabledBorder: _flat,
+      focusedBorder: _flat,
+    ),
+  );
+
+  Widget _empty(KeystoneColors pal) {
+    if (widget.unreachable) return UnreachableBlock(onRetry: widget.onRetry);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 32),
+      child: Text(
+        widget.loading ? 'Looking for devices…' : 'No devices are connected.',
+        style: KeystoneType.body(pal.mu),
       ),
     );
   }
 
-  List<Widget> _section(
-    KeystoneColors ks,
-    String title,
-    List<Client> devices, {
-    bool paused = false,
-  }) {
-    if (devices.isEmpty) return const [];
-    return [
-      const SizedBox(height: 16),
-      Text(title, style: KeystoneType.secondary(ks.mu)),
-      const SizedBox(height: 4),
-      for (final d in devices) _row(ks, d, paused),
-    ];
-  }
-
-  Widget _row(KeystoneColors ks, Client d, bool paused) {
-    final weak = isWeak(d);
-    final mbps = deviceMbps(d);
-    return InkWell(
-      onTap: () => widget.onOpen(d),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+  Widget _segments(KeystoneColors pal, List<(_Kind, String)> items) =>
+      Container(
+        padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: ks.line)),
+          color: pal.tint,
+          borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
           children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: ks.tint,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    ClientNamingHelper.getDeviceIcon(d),
-                    size: 20,
-                    color: ks.tx2,
-                  ),
-                ),
-                if (!paused)
-                  Positioned(
-                    right: -2,
-                    bottom: -2,
-                    child: Container(
-                      width: 11,
-                      height: 11,
-                      decoration: BoxDecoration(
-                        color: weak ? ks.warn : ks.ok,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: ks.bg, width: 2),
+            for (final (kind, label) in items)
+              Expanded(
+                child: Semantics(
+                  selected: _kind == kind,
+                  button: true,
+                  child: Material(
+                    color: _kind == kind ? pal.node : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: () => setState(() => _kind = kind),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 40),
+                        child: Center(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                KeystoneType.secondary(
+                                  _kind == kind ? pal.tx : pal.tx2,
+                                ).copyWith(
+                                  fontWeight: _kind == kind
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-              ],
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    d.displayName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: KeystoneType.body(ks.tx),
-                  ),
-                  Text(
-                    paused ? 'No internet' : deviceLine(d),
-                    style: KeystoneType.caption(weak ? ks.warnTx : ks.mu),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            if (paused)
-              FilledButton(
-                onPressed: () => widget.onResume(d),
-                style: FilledButton.styleFrom(
-                  backgroundColor: ks.tint,
-                  foregroundColor: ks.tx,
-                  minimumSize: const Size(44, 44),
-                  shape: const StadiumBorder(),
                 ),
-                child: Text('Resume', style: KeystoneType.secondary(ks.tx)),
-              )
-            else if (mbps >= 0.1)
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    mbps.toStringAsFixed(1),
-                    style: KeystoneType.bodyStrong(ks.tx),
-                  ),
-                  Text('Mbps', style: KeystoneType.caption(ks.mu)),
-                ],
-              )
-            else
-              Text('Idle', style: KeystoneType.caption(ks.mu)),
-            if (!paused) Icon(Icons.chevron_right_rounded, color: ks.mu),
+              ),
           ],
         ),
+      );
+
+  List<Widget> _block(
+    KeystoneColors pal,
+    String title,
+    List<Device> list,
+    Map<Device, _Row> rows, {
+    bool stopped = false,
+  }) {
+    if (list.isEmpty) return const [];
+    return [
+      const SizedBox(height: 18),
+      Text(
+        '$title · ${list.length}',
+        style: KeystoneType.caption(
+          pal.mu,
+        ).copyWith(fontSize: 13, fontWeight: FontWeight.w600),
       ),
+      for (final (n, d) in list.indexed)
+        _entry(pal, d, rows[d]!, stopped, last: n == list.length - 1),
+    ];
+  }
+
+  Widget _trailing(KeystoneColors pal, Device d, bool stopped) {
+    if (stopped) return _resume(pal, d);
+    final mbps = deviceMbps(d);
+    final bars = wifiBars(d.signal?.round());
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        if (mbps >= 0.1) ...[
+          Text.rich(
+            TextSpan(
+              text: mbps.toStringAsFixed(1),
+              children: [
+                TextSpan(text: ' Mbps', style: KeystoneType.caption(pal.mu)),
+              ],
+            ),
+            style: KeystoneType.figures(
+              KeystoneType.bodyStrong(pal.tx).copyWith(fontSize: 15),
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
+        if (d.conn == ConnKind.wired)
+          Semantics(
+            label: 'Wired',
+            child: CustomPaint(
+              size: const Size(18, 18),
+              painter: _Port(pal.tx2),
+            ),
+          )
+        else if (bars != null)
+          SignalBars(bars, color: isWeak(d) ? pal.warn : pal.tx),
+      ],
     );
   }
+
+  Widget _resume(KeystoneColors pal, Device d) {
+    final running = widget.resuming.contains(macKey(d.mac));
+    return FilledButton(
+      onPressed: running ? null : () => widget.onResume(d),
+      style: FilledButton.styleFrom(
+        backgroundColor: pal.tint,
+        disabledBackgroundColor: pal.tint,
+        foregroundColor: pal.tx,
+        minimumSize: const Size(44, 44),
+        shape: const StadiumBorder(),
+      ),
+      child: running
+          ? SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2, color: pal.ac),
+            )
+          : Text('Resume', style: KeystoneType.secondary(pal.tx)),
+    );
+  }
+
+  String _line(Device d, String name) {
+    if (d.conn == ConnKind.wired) return 'Wired';
+    final mac = d.mac;
+    if (mac != null && d.name == null && d.hostname == null) return mac;
+    return switch (d.band) {
+      Band.g2 => '2.4 GHz',
+      Band.g5 => '5 GHz',
+      Band.g6 => '6 GHz',
+      Band.g60 => '60 GHz',
+      Band.unknown => deviceLine(d),
+    };
+  }
+
+  Widget _entry(
+    KeystoneColors pal,
+    Device d,
+    _Row row,
+    bool stopped, {
+    required bool last,
+  }) => InkWell(
+    onTap: () => widget.onOpen(d),
+    child: Container(
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(
+        border: last ? null : Border(bottom: BorderSide(color: pal.line)),
+      ),
+      child: Row(
+        children: [
+          Icon(clientIcon(d), size: 22, color: stopped ? pal.mu : pal.tx2),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  row.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: KeystoneType.body(pal.tx),
+                ),
+                Text(
+                  stopped ? 'No internet' : _line(d, row.name),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: KeystoneType.caption(pal.mu),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _trailing(pal, d, stopped),
+        ],
+      ),
+    ),
+  );
+}
+
+class _Port extends CustomPainter {
+  const _Port(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final u = size.width / 24;
+    final pen = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.75 * u
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(
+      Path()
+        ..moveTo(3 * u, 6 * u)
+        ..lineTo(21 * u, 6 * u)
+        ..lineTo(21 * u, 16 * u)
+        ..lineTo(16 * u, 16 * u)
+        ..lineTo(16 * u, 19 * u)
+        ..lineTo(8 * u, 19 * u)
+        ..lineTo(8 * u, 16 * u)
+        ..lineTo(3 * u, 16 * u)
+        ..close(),
+      pen,
+    );
+    for (final x in [8.0, 11.0, 14.0, 17.0]) {
+      canvas.drawLine(Offset(x * u - u, 9 * u), Offset(x * u - u, 11 * u), pen);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Port old) => old.color != color;
 }

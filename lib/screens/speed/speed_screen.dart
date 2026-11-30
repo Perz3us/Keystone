@@ -1,207 +1,310 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/modules/core/luci_module_registry.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
-import 'package:yet_another_luci_app/screens/speed/speed_test.dart';
-import 'package:yet_another_luci_app/screens/speed/speed_view.dart';
+import 'package:keystone/core/model/enums.dart';
+import 'package:keystone/core/net/session.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/screens/speed/speed_test.dart';
+import 'package:keystone/screens/speed/speed_view.dart';
+import 'package:keystone/utils/error_words.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-const _bin = '/usr/bin/ookla-speedtest';
-const _out = '/tmp/keystone_speedtest.jsonl';
-const _err = '/tmp/keystone_speedtest.err';
-const _historyKey = 'speed_history';
-const _keep = 10;
+const String _binary = '/usr/bin/ookla-speedtest';
+const String _outFile = '/tmp/keystone_speedtest.jsonl';
+const String _errFile = '/tmp/keystone_speedtest.err';
+const String _historyKey = 'speed_history';
+const int _historyMax = 10;
 
 class SpeedScreen extends ConsumerStatefulWidget {
-  const SpeedScreen({super.key});
+  const SpeedScreen({
+    super.key,
+    this.pollEvery = const Duration(milliseconds: 400),
+    this.limit = const Duration(minutes: 2),
+  });
+
+  final Duration pollEvery;
+  final Duration limit;
 
   @override
   ConsumerState<SpeedScreen> createState() => _SpeedScreenState();
 }
 
 class _SpeedScreenState extends ConsumerState<SpeedScreen> {
-  Timer? _poll;
-  bool _following = false;
-  DateTime? _startedAt;
+  bool _available = false;
   SpeedTestProgress? _progress;
-  bool _available = true;
-  List<SpeedResult> _history = const [];
+  List<SpeedResult> _saved = const [];
+  DateTime? _finishedAt;
+  int _round = 0;
+  Timer? _deadline;
+  bool _overdue = false;
+  int _lastLength = -1;
+  int _stalled = 0;
+  Completer<void>? _foregroundAgain;
+  Timer? _nap;
+  Completer<void>? _napDone;
 
   @override
   void initState() {
     super.initState();
-    _open();
+    unawaited(_loadHistory());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_open());
+    });
   }
 
   @override
   void dispose() {
-    _poll?.cancel();
+    _round++;
+    _deadline?.cancel();
+    _nap?.cancel();
+    for (final wait in [_napDone, _foregroundAgain]) {
+      if (wait != null && !wait.isCompleted) wait.complete();
+    }
     super.dispose();
   }
 
-  Future<Map<String, dynamic>> _sh(String script) =>
-      noobCall(ref.read(appStateProvider), 'file', 'exec', {
-        'command': '/bin/sh',
-        'params': ['-c', script],
-      });
+  Session? get _session => ref.read(activeSessionProvider);
+
+  Future<String> _sh(String script) async {
+    final session = _session;
+    if (session == null) throw StateError('no session');
+    final reply = await session.call('file', 'exec', <String, Object?>{
+      'command': '/bin/sh',
+      'params': <String>['-c', script],
+    });
+    return reply['stdout']?.toString() ?? '';
+  }
+
+  Future<String> _read(String path) async {
+    final session = _session;
+    if (session == null) throw StateError('no session');
+    final reply = await session.call('file', 'read', <String, Object?>{
+      'path': path,
+    });
+    return reply['data']?.toString() ?? '';
+  }
 
   Future<void> _open() async {
-    _history = await _loadHistory();
-    var available = false;
-    var running = false;
+    final round = ++_round;
+    _deadline?.cancel();
+    setState(() {
+      _available = false;
+      _progress = null;
+      _finishedAt = null;
+    });
+    if (_session == null) return;
     try {
-      final r = await _sh('[ -x $_bin ] && echo yes; pidof ookla-speedtest');
-      final out = r['stdout']?.toString() ?? '';
-      available = out.contains('yes');
-      running = RegExp(r'\d').hasMatch(out.replaceAll('yes', ''));
-    } catch (_) {}
-    if (!mounted) return;
-    setState(() => _available = available);
-    if (running) {
-      _startedAt = DateTime.now();
-      _follow();
+      final out = await _sh(
+        '[ -x $_binary ] && echo yes; pidof ookla-speedtest',
+      );
+      if (!mounted || round != _round) return;
+      final lines = out.split('\n').map((l) => l.trim());
+      final present = lines.contains('yes');
+      final running = lines.any((l) => RegExp(r'^\d+( \d+)*$').hasMatch(l));
+      setState(() {
+        _available = present;
+        if (present && running) _progress = const SpeedTestProgress();
+      });
+      if (present && running) _follow(round);
+    } catch (_) {
+      if (mounted && round == _round) setState(() => _available = false);
     }
   }
 
   Future<void> _start() async {
-    setState(() => _progress = const SpeedTestProgress());
+    final round = ++_round;
+    _deadline?.cancel();
+    setState(() {
+      _progress = const SpeedTestProgress();
+      _finishedAt = null;
+    });
     try {
-      await _sh(
-        'exec 0<&- 1>&- 2>&-; : > $_out; : > $_err; $_bin --accept-license '
-        '--accept-gdpr --format=jsonl --progress=yes > $_out 2> $_err &',
+      await ref
+          .read(writeQueueProvider)
+          .run(
+            () => _sh(
+              ': > $_outFile; : > $_errFile; '
+              'run="$_binary --accept-license --accept-gdpr --format=jsonl '
+              '--progress=yes </dev/null >$_outFile 2>$_errFile"; '
+              'if command -v start-stop-daemon >/dev/null; then '
+              'rm -f /tmp/keystone_speedtest.pid; '
+              'start-stop-daemon -S -b -m -p /tmp/keystone_speedtest.pid '
+              '-x /bin/sh -- -c "\$run"; '
+              'else eval "\$run &"; fi',
+            ),
+          );
+    } catch (error) {
+      if (!mounted || round != _round) return;
+      setState(
+        () =>
+            _progress = const SpeedTestProgress().failedWith(errorWords(error)),
       );
-    } catch (e) {
-      if (mounted) {
-        setState(
-          () => _progress = SpeedTestProgress(
-            phase: SpeedPhase.failed,
-            error: '$e',
-          ),
-        );
-      }
       return;
     }
-    _startedAt = DateTime.now();
-    _follow();
-  }
-
-  void _follow() {
-    _poll?.cancel();
-    _following = true;
-    _tick();
-  }
-
-  Future<void> _tick() async {
-    if (!_following || !mounted) return;
-    await _readOnce();
-    if (_following && mounted) {
-      _poll = Timer(const Duration(milliseconds: 400), _tick);
-    }
-  }
-
-  Future<void> _readOnce() async {
-    {
-      final app = ref.read(appStateProvider);
-      String text;
-      try {
-        text = await noobReadFile(app, _out);
-      } catch (_) {
-        return;
-      }
-      final errors = await noobReadFile(app, _err).catchError((_) => '');
-      final p = SpeedTestProgress.parse(text, errors: errors);
-      final late =
-          _startedAt != null &&
-          DateTime.now().difference(_startedAt!) > const Duration(minutes: 2);
-      final shown = p.running && late
-          ? const SpeedTestProgress(
-              phase: SpeedPhase.failed,
-              error: 'The router stopped answering during the test.',
-            )
-          : p;
-      if (!mounted || !_following) return;
-      setState(() => _progress = shown);
-      if (shown.running) return;
-      _following = false;
-      _poll?.cancel();
-      if (shown.phase == SpeedPhase.done) await _remember(shown);
-    }
+    if (!mounted || round != _round) return;
+    _follow(round);
   }
 
   Future<void> _cancel() async {
-    _following = false;
-    _poll?.cancel();
+    _round++;
+    _deadline?.cancel();
     setState(() => _progress = null);
     try {
-      await _sh('killall ookla-speedtest 2>/dev/null; : > $_out; : > $_err');
+      await ref
+          .read(writeQueueProvider)
+          .run(
+            () => _sh('killall ookla-speedtest; : > $_outFile; : > $_errFile'),
+          );
     } catch (_) {}
   }
 
-  Future<List<SpeedResult>> _loadHistory() async {
-    final raw =
-        (await SharedPreferences.getInstance()).getStringList(_historyKey) ??
-        const [];
-    return [for (final s in raw) ?_decode(s)];
+  void _follow(int round) {
+    _overdue = false;
+    _lastLength = -1;
+    _stalled = 0;
+    _deadline?.cancel();
+    _deadline = Timer(widget.limit, () => _overdue = true);
+    unawaited(_loop(round));
   }
 
-  static SpeedResult? _decode(String s) {
-    try {
-      return SpeedResult.fromJson(
-        (jsonDecode(s) as Map).cast<String, Object?>(),
-      );
-    } catch (_) {
-      return null;
+  Future<void> _loop(int round) async {
+    while (mounted && round == _round) {
+      if (!ref.read(foregroundProvider)) {
+        final wake = _foregroundAgain ??= Completer<void>();
+        await wake.future;
+        continue;
+      }
+      try {
+        final out = await _read(_outFile);
+        _stalled = out.length == _lastLength ? _stalled + 1 : 0;
+        _lastLength = out.length;
+        final starting = _progress?.phase == SpeedPhase.starting;
+        final err = starting || _stalled >= 3 ? await _read(_errFile) : '';
+        if (!mounted || round != _round) return;
+        final next = SpeedTestProgress.parse(out, errors: err);
+        if (await _show(next, round)) return;
+      } catch (_) {
+        if (!mounted || round != _round) return;
+        if (_expire()) return;
+      }
+      await _rest(widget.pollEvery);
     }
   }
 
-  Future<void> _remember(SpeedTestProgress p) async {
-    final r = SpeedResult(
-      at: DateTime.now(),
-      downMbps: p.downMbps ?? 0,
-      upMbps: p.upMbps ?? 0,
-      pingMs: p.pingMs,
-      server: p.server,
+  Future<void> _rest(Duration span) {
+    final done = Completer<void>();
+    _napDone = done;
+    _nap = Timer(span, done.complete);
+    return done.future;
+  }
+
+  bool _expire() {
+    final current = _progress;
+    if (!_overdue || current == null || !current.running) return false;
+    setState(
+      () => _progress = current.failedWith(
+        'The router stopped answering during the test.',
+      ),
     );
-    final list = [r, ..._history].take(_keep).toList();
-    await (await SharedPreferences.getInstance()).setStringList(_historyKey, [
-      for (final h in list) jsonEncode(h.toJson()),
-    ]);
-    if (mounted) setState(() => _history = list.skip(1).toList());
+    return true;
+  }
+
+  Future<bool> _show(SpeedTestProgress next, int round) async {
+    setState(() => _progress = next);
+    if (next.phase == SpeedPhase.done) {
+      _deadline?.cancel();
+      await _remember(next);
+      return true;
+    }
+    if (next.phase == SpeedPhase.failed) {
+      _deadline?.cancel();
+      return true;
+    }
+    return _expire();
+  }
+
+  Future<void> _loadHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final found = <SpeedResult>[];
+      for (final text in prefs.getStringList(_historyKey) ?? const []) {
+        try {
+          found.add(
+            SpeedResult.fromJson(
+              Map<String, Object?>.from(jsonDecode(text) as Map),
+            ),
+          );
+        } catch (_) {}
+      }
+      if (mounted) setState(() => _saved = found);
+    } catch (_) {}
+  }
+
+  Future<void> _remember(SpeedTestProgress done) async {
+    final entry = SpeedResult(
+      at: DateTime.now(),
+      downMbps: done.downMbps ?? 0,
+      upMbps: done.upMbps ?? 0,
+      pingMs: done.pingMs,
+      server: done.server,
+      routerId: ref.read(activeRouterIdProvider),
+    );
+    final all = <SpeedResult>[entry, ..._saved].take(_historyMax).toList();
+    if (mounted) {
+      setState(() {
+        _saved = all;
+        _finishedAt = entry.at;
+      });
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_historyKey, [
+        for (final item in all) jsonEncode(item.toJson()),
+      ]);
+    } catch (_) {}
+  }
+
+  bool _mobileData() {
+    final info = ref.watch(capsProvider).valueOrNull?.info.data;
+    if (info == null) return false;
+    final modem = info.modem;
+    return (modem != ModemSource.none && modem != ModemSource.unknown) ||
+        info.modems.isNotEmpty;
   }
 
   @override
   Widget build(BuildContext context) {
-    final ks = context.ks;
-    final app = ref.watch(appStateProvider);
-    final mobile =
-        LuciModuleRegistry.instance
-            .getModule('noobwrt_modem')
-            ?.isAvailableOn(app.capabilities) ==
-        true;
-    return Scaffold(
-      backgroundColor: ks.bg,
-      appBar: AppBar(
-        backgroundColor: ks.bg,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: ks.tx,
-        titleSpacing: 0,
-        title: Text('Back', style: KeystoneType.body(ks.mu)),
-      ),
-      body: SafeArea(
-        top: false,
-        child: SpeedView(
-          progress: _progress,
-          available: _available,
-          mobileData: mobile,
-          history: _history,
-          onStart: _start,
-          onCancel: _cancel,
-        ),
+    ref.listen<String?>(activeRouterIdProvider, (before, after) {
+      if (before != after) unawaited(_open());
+    });
+    ref.listen<bool>(foregroundProvider, (_, now) {
+      if (!now) return;
+      final wake = _foregroundAgain;
+      _foregroundAgain = null;
+      if (wake != null && !wake.isCompleted) wake.complete();
+    });
+    final routerId = ref.watch(activeRouterIdProvider);
+    final history = [
+      for (final entry in _saved)
+        if ((entry.routerId == null || entry.routerId == routerId) &&
+            entry.at != _finishedAt)
+          entry,
+    ];
+    return KsPage(
+      title: 'Speed test',
+      body: SpeedView(
+        progress: _progress,
+        available: _available,
+        mobileData: _mobileData(),
+        history: history,
+        onStart: _start,
+        onCancel: _cancel,
       ),
     );
   }

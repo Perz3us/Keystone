@@ -2,13 +2,14 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import '../controllers/sqm_controller.dart';
-import '../models/sqm_preset.dart';
-import '../models/sqm_queue.dart';
-import '../models/sqm_telemetry.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/core/model/enums.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/modules/sqm/sqm_models.dart';
+import 'package:keystone/modules/sqm/sqm_provider.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 const sqmPresetWords = {
   'cake_fiber': 'Fibre, cable, mobile or Ethernet',
@@ -25,10 +26,10 @@ String sqmMbps(int kbit) {
   return m == m.roundToDouble() ? m.toStringAsFixed(0) : m.toStringAsFixed(1);
 }
 
-String? sqmHealthLine(SqmQueueTelemetry? t) {
-  if (t == null) return null;
-  final waiting = t.backlogPackets;
-  final dropped = t.droppedPackets;
+String? sqmHealthLine(SqmReading? t) {
+  if (t == null || !t.shaping) return null;
+  final waiting = t.waiting;
+  final dropped = t.dropped;
   return [
     waiting == 0 ? 'Nothing waiting' : '$waiting packets waiting',
     if (dropped > 0) '$dropped dropped to keep things moving',
@@ -83,6 +84,7 @@ class SqmView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         KsSwitchRow(
+          leading: const Icon(LucideIcons.waves),
           title: 'Smoothing',
           subtitle: on
               ? (health ?? 'On')
@@ -95,8 +97,8 @@ class SqmView extends StatelessWidget {
         ),
         if (offloading)
           KsNote(
-            'Fast-path offloading is on, so most traffic skips the '
-            'smoothing. Turning it off costs a little speed.',
+            'Fast path is on, so most traffic skips smoothing. Turning it off '
+            'costs a little speed.',
             action: onOffloading == null ? null : 'Turn it off',
             onAction: onOffloading,
           ),
@@ -108,27 +110,22 @@ class SqmView extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         Row(
+          spacing: 12,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: KsField(
-                label: 'Download (Mbps)',
-                controller: down,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
+            for (final (label, controller) in [
+              ('Download (Mbps)', down),
+              ('Upload (Mbps)', up),
+            ])
+              Expanded(
+                child: KsField(
+                  label: label,
+                  controller: controller,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: KsField(
-                label: 'Upload (Mbps)',
-                controller: up,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-              ),
-            ),
           ],
         ),
         const KsSection('Your connection'),
@@ -137,7 +134,7 @@ class SqmView extends StatelessWidget {
           value: presetId ?? 'custom',
           options: [
             for (final p in SqmPreset.presets)
-              (p.id, sqmPresetWords[p.id] ?? p.title),
+              (p.id, sqmPresetWords[p.id] ?? p.id),
             if (presetId == null) ('custom', 'Set up by hand on the router'),
           ],
           onChanged: (v) {
@@ -181,36 +178,27 @@ class SqmScreen extends ConsumerStatefulWidget {
 }
 
 class _SqmScreenState extends ConsumerState<SqmScreen> {
-  late final String _routerId =
-      widget.routerId ??
-      ref.read(appStateProvider).selectedRouter?.id ??
-      'default';
-  SqmController? _controller;
+  late final String? _routerId =
+      widget.routerId ?? ref.read(activeRouterIdProvider);
   final _down = TextEditingController();
   final _up = TextEditingController();
   String? _presetId;
+  String? _startPreset;
   String? _interface;
-
   SqmQueue? _shown;
-  bool _busy = false;
-  bool _installing = false;
+  bool _filled = false;
+
+  SqmNotifier get _model => ref.read(sqmProvider(_routerId).notifier);
 
   @override
   void initState() {
     super.initState();
     _down.addListener(_edited);
     _up.addListener(_edited);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _controller = ref.read(sqmControllerProvider(_routerId).notifier);
-      _controller?.refresh(forceTelemetry: true);
-      _controller?.startLiveTelemetry();
-    });
   }
 
   @override
   void dispose() {
-    _controller?.stopLiveTelemetry();
     _down.dispose();
     _up.dispose();
     super.dispose();
@@ -218,156 +206,95 @@ class _SqmScreenState extends ConsumerState<SqmScreen> {
 
   void _edited() => setState(() {});
 
-  SqmQueue? _main(SqmState s) =>
-      s.queues.where((q) => q.interface == s.primaryWanInterface).firstOrNull ??
-      s.queues.firstOrNull;
-
-  void _fill(SqmQueue? q, SqmState s) {
+  void _fill(SqmState s) {
+    final q = s.shown;
+    _filled = true;
     _shown = q;
     _down.text = sqmMbps(q?.download ?? 0);
     _up.text = sqmMbps(q?.upload ?? 0);
-    _presetId = q == null ? SqmPreset.cakeFiber.id : SqmPreset.match(q)?.id;
-    _interface = sqmTargetInterface(q, s);
+    _presetId = _startPreset = q == null
+        ? SqmPreset.presets.first.id
+        : SqmPreset.forQueue(q)?.id;
+    _interface = q?.device ?? s.primary ?? 'wan';
   }
 
   int _kbit(String t) => ((double.tryParse(t.trim()) ?? 0) * 1000).round();
 
-  SqmQueue _edit(SqmState s, {bool? enabled}) {
-    final base =
-        _shown ??
-        SqmQueue(
-          name: _freeName(s),
-          interface: _interface ?? 'wan',
-          enabled: false,
-        );
-    final p = SqmPreset.presets.where((p) => p.id == _presetId).firstOrNull;
-    return base.copyWith(
-      enabled: enabled ?? base.enabled,
-      interface: _interface,
-      download: _kbit(_down.text),
-      upload: _kbit(_up.text),
-      qdisc: p?.qdisc,
-      script: p?.script,
-      linklayer: p?.linklayer,
-      overhead: p?.overhead,
-      qdiscAdvanced: p?.qdiscAdvanced,
-    );
-  }
-
-  String _freeName(SqmState s) {
-    final taken = {
-      ...s.queues.map((q) => q.name.toLowerCase()),
-      ...s.networkInterfaces.map((i) => i.toLowerCase()),
-    };
-    var n = 1;
-    while (taken.contains('sqm$n')) {
-      n++;
-    }
-    return 'sqm$n';
-  }
-
-  bool _changed(SqmState s) {
+  bool get _changed {
     final q = _shown;
     if (q == null) return _kbit(_down.text) > 0 || _kbit(_up.text) > 0;
-    final e = _edit(s);
-    return e.download != q.download ||
-        e.upload != q.upload ||
-        e.interface != q.interface ||
-        e.qdisc != q.qdisc ||
-        e.script != q.script ||
-        e.linklayer != q.linklayer ||
-        e.overhead != q.overhead;
+    return _kbit(_down.text) != q.download ||
+        _kbit(_up.text) != q.upload ||
+        _interface != q.device ||
+        _presetId != _startPreset;
   }
 
-  Future<void> _run(Future<bool> Function() work) async {
-    setState(() => _busy = true);
-    final ok = await work();
+  Future<void> _run(Future<String?> Function() work) async {
+    final problem = await work();
     if (!mounted) return;
-    setState(() {
-      _busy = false;
-      if (ok) _shown = null;
-    });
-    if (!ok) {
-      ksSay(context, "The router didn't take that. Nothing was changed.");
+    if (problem == null) {
+      setState(() => _filled = false);
+    } else {
+      ksSay(context, problem);
     }
   }
 
-  Future<void> _save(SqmState s) =>
-      _run(() => _controller!.saveQueue(_edit(s), context: context));
-
-  Future<void> _toggle(SqmState s, bool on) => _run(() async {
-    final c = _controller!;
-    if (!await c.saveQueue(_edit(s, enabled: on), context: context)) {
-      return false;
-    }
-    final keepRunning = on || s.queues.any((q) => q != _shown && q.enabled);
-    if (!mounted) return false;
-    return c.toggleService(keepRunning, context: context);
-  });
+  Future<void> _save({bool? enabled}) => _run(
+    () => _model.save(
+      queue: _shown,
+      device: _interface ?? 'wan',
+      download: _kbit(_down.text),
+      upload: _kbit(_up.text),
+      preset: _shown == null || _presetId != _startPreset
+          ? SqmPreset.byId(_presetId)
+          : null,
+      enabled: enabled,
+    ),
+  );
 
   Future<void> _install() async {
-    setState(() => _installing = true);
-    final res = await _controller!.installSqmPackage();
-    if (!mounted) return;
-    setState(() => _installing = false);
-    if (!res.isSuccess) {
-      ksSay(
-        context,
-        res.errorMessage ?? "It didn't install. Check the router has space.",
-      );
-    }
+    final problem = await _model.install();
+    if (mounted && problem != null) ksSay(context, problem);
   }
 
   Future<void> _offloadingOff() async {
     final ok = await ksConfirm(
       context,
-      title: 'Turn off offloading?',
+      title: 'Turn off fast path?',
       body:
           'Smoothing then works on all traffic. Very fast connections may '
           'lose a little top speed.',
       action: 'Turn off',
     );
     if (!ok || !mounted) return;
-    await _run(() async {
-      final ok = await ref
-          .read(appStateProvider)
-          .updateFirewallFlowOffloading(
-            software: false,
-            hardware: false,
-            context: context,
-          );
-      if (ok) await _controller?.refresh();
-      return ok;
-    });
+    await _run(_model.offloadingOff);
   }
 
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    final s = ref.watch(sqmControllerProvider(_routerId));
-    final q = _main(s);
-    if (_shown == null && !s.isLoading && !_busy) {
-      if (q != null || s.lastUpdated != null) _fill(q, s);
-    }
-    final first = s.lastUpdated == null && s.isLoading;
+    final s = ref.watch(sqmProvider(_routerId));
+    final moved = _filled && !_changed && s.shown?.name != _shown?.name;
+    if ((!_filled || moved) && s.installed && !s.loading && !s.busy) _fill(s);
 
     final List<Widget> children;
-    if (first) {
+    if (s.loading) {
       children = const [
         Padding(
           padding: EdgeInsets.only(top: 48),
           child: Center(child: CircularProgressIndicator()),
         ),
       ];
-    } else if (s.errorMessage != null && s.lastUpdated == null) {
+    } else if (s.failed) {
       children = [
         KsNote(
           "Keystone couldn't read the smoothing settings from the router.",
           action: 'Try again',
-          onAction: () => _controller?.refresh(forceTelemetry: true),
+          onAction: _model.refresh,
         ),
       ];
-    } else if (!s.isInstalled) {
+    } else if (!s.installed) {
+      final cannot = s.pkg == PkgEngine.none;
       children = [
         Text(
           'When someone downloads or streams, calls and games on the same '
@@ -377,51 +304,56 @@ class _SqmScreenState extends ConsumerState<SqmScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          'It needs a small add-on on the router (sqm-scripts, under 1 MB).',
+          cannot
+              ? sqmNoAdding
+              : 'It needs a small add-on on the router (sqm-scripts, under '
+                    '1 MB).',
           style: KeystoneType.secondary(ks.mu),
         ),
-        const SizedBox(height: 20),
-        FilledButton(
-          onPressed: _installing ? null : _install,
-          child: Text(_installing ? 'Installing…' : 'Install it'),
-        ),
+        if (!cannot) ...[
+          const SizedBox(height: 20),
+          FilledButton(
+            onPressed: s.installing ? null : _install,
+            child: Text(s.installing ? 'Installing…' : 'Install it'),
+          ),
+        ],
       ];
     } else {
-      final on = (q?.enabled ?? false) && s.isServiceRunning;
       children = [
         SqmView(
-          on: on,
-          busy: _busy,
+          on: s.on,
+          busy: s.busy,
           down: _down,
           up: _up,
           presetId: _presetId,
           interface: _interface ?? 'wan',
           interfaces: {
-            ...s.networkInterfaces,
+            ...s.interfaces,
             ?_interface,
           }.where((i) => i.isNotEmpty).toList(),
-          changed: _changed(s),
-          health: on
-              ? sqmHealthLine(s.telemetryByInterface[q?.interface])
-              : null,
-          offloading: s.hasSoftwareFlowOffload || s.hasHardwareFlowOffload,
-          onOffloading: _offloadingOff,
+          changed: _changed,
+          health: s.on ? sqmHealthLine(s.tc) : null,
+          offloading: s.offloading,
+          onOffloading: s.defaultsName == null ? null : _offloadingOff,
           otherQueues: s.queues.length > 1 ? s.queues.length - 1 : 0,
-          onToggle: (v) => _toggle(s, v),
+          onToggle: (v) => _save(enabled: v),
           onPreset: (v) => setState(() => _presetId = v),
           onInterface: (v) => setState(() => _interface = v),
-          onSave: () => _save(s),
+          onSave: _save,
         ),
       ];
     }
-    return KsPage(
-      title: 'Smooth connection',
-      subtitle: 'Keeps calls and games smooth while others download',
-      onRefresh: () async {
-        setState(() => _shown = null);
-        await _controller?.refresh(forceTelemetry: true);
-      },
-      children: children,
+    return VisibleWhile(
+      screen: sqmScreenKey,
+      child: KsPage(
+        title: 'Smooth connection',
+        subtitle: 'Keeps calls and games smooth while others download',
+        onRefresh: () async {
+          await _model.refresh();
+          if (mounted) setState(() => _filled = false);
+        },
+        children: children,
+      ),
     );
   }
 }

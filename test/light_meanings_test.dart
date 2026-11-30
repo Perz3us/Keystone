@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/models/router_lights.dart';
-import 'package:yet_another_luci_app/screens/router/light_meanings.dart';
+import 'package:keystone/screens/router/router_lights.dart';
+import 'package:keystone/screens/router/light_meanings.dart';
 
 const _g = LightColor.green, _r = LightColor.red, _o = LightColor.off;
 

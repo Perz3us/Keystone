@@ -1,333 +1,229 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import 'package:keystone/core/reviewer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/modules/firewall_security/screens/firewall_security_screen.dart'
-    show zoneName;
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import 'package:yet_another_luci_app/l10n/app_localizations.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/modules/firewall_security/models/firewall_info.dart';
-import 'package:yet_another_luci_app/modules/firewall_security/utils/firewall_validator.dart';
-import 'package:yet_another_luci_app/utils/self_device_guard.dart';
+import 'package:keystone/modules/firewall_security/firewall_checks.dart';
+import 'package:keystone/modules/firewall_security/firewall_config.dart';
+import 'package:keystone/modules/firewall_security/firewall_writer.dart';
+import 'package:keystone/utils/self_device_guard.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-class AdvancedCustomRuleDialog extends ConsumerStatefulWidget {
-  final FirewallCustomRule? initialRule;
-  final FirewallOverview overview;
+const _targets = [
+  ('ACCEPT', 'Let it through'),
+  ('REJECT', 'Block it and say so'),
+  ('DROP', 'Block it silently'),
+];
 
-  const AdvancedCustomRuleDialog({
-    super.key,
-    this.initialRule,
-    required this.overview,
-  });
+const _protoOptions = [
+  ('any', 'Any'),
+  ('tcp', 'TCP'),
+  ('udp', 'UDP'),
+  ('tcp udp', 'TCP and UDP'),
+  ('icmp', 'Ping (ICMP)'),
+];
+
+final _mac = RegExp(r'^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$');
+
+String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+List<String> _macs(String text) => [
+  for (final m in text.split(RegExp(r'[\s,]+')))
+    if (m.isNotEmpty) m,
+];
+
+class CustomRuleEditor extends ConsumerStatefulWidget {
+  const CustomRuleEditor({super.key, required this.config, this.initialRule});
+
+  final FirewallConfig config;
+  final FirewallRule? initialRule;
 
   static Future<bool?> show(
-    BuildContext context, {
-    FirewallCustomRule? initialRule,
-    required FirewallOverview overview,
-  }) {
-    return ksFormRoute<bool>(
-      context,
-      AdvancedCustomRuleDialog(initialRule: initialRule, overview: overview),
-    );
-  }
+    BuildContext context,
+    FirewallConfig config, {
+    FirewallRule? initialRule,
+  }) => ksFormRoute<bool>(
+    context,
+    CustomRuleEditor(config: config, initialRule: initialRule),
+  );
 
   @override
-  ConsumerState<AdvancedCustomRuleDialog> createState() =>
-      _AdvancedCustomRuleDialogState();
+  ConsumerState<CustomRuleEditor> createState() => _CustomRuleEditorState();
 }
 
-class _AdvancedCustomRuleDialogState
-    extends ConsumerState<AdvancedCustomRuleDialog> {
-  final _formKey = GlobalKey<FormState>();
+class _CustomRuleEditorState extends ConsumerState<CustomRuleEditor>
+    with FirewallFormState<CustomRuleEditor> {
+  final _form = GlobalKey<FormState>();
+  late final FirewallRule? _old = widget.initialRule;
+  late final _name = TextEditingController(text: _old?.name ?? '');
+  late final _srcIp = TextEditingController(text: _old?.srcIp ?? '');
+  late final _srcMac = TextEditingController(text: _old?.srcMac.join(', '));
+  late final _destIp = TextEditingController(text: _old?.destIp ?? '');
+  late final _destPort = TextEditingController(text: _old?.destPort ?? '');
+  late String _src;
+  late String _dest;
+  late String _target = _targets.any((t) => t.$1 == _old?.target)
+      ? _old!.target
+      : 'DROP';
+  late String _proto = _old == null ? 'any' : protoChoice(_old.proto);
+  late String _family = _old?.family ?? 'any';
+  late bool _enabled = _old?.enabled ?? true;
 
-  late final TextEditingController _nameController;
-  late final TextEditingController _srcIpController;
-  late final TextEditingController _srcMacController;
-  late final TextEditingController _destIpController;
-  late final TextEditingController _destPortController;
-
-  late String _target;
-  late String _srcZone;
-  late String _destZone;
-  late String _proto;
-  late String _family;
-  late bool _enabled;
-
-  bool _isSubmitting = false;
-  String? _validationError;
-
-  bool get _isEditing => widget.initialRule != null;
+  List<String> get _zones => [for (final z in widget.config.zones) z.name];
 
   @override
   void initState() {
     super.initState();
-    final init = widget.initialRule;
-    _nameController = TextEditingController(text: init?.name ?? '');
-    _srcIpController = TextEditingController(text: init?.srcIp ?? '');
-    _srcMacController = TextEditingController(
-      text: init?.srcMac.join(', ') ?? '',
-    );
-    _destIpController = TextEditingController(text: init?.destIp ?? '');
-    _destPortController = TextEditingController(text: init?.destPort ?? '');
-
-    final availableZones = widget.overview.zones.map((z) => z.name).toList();
-    if (init != null &&
-        (init.srcZone == '*' ||
-            init.srcZone == 'any' ||
-            availableZones.contains(init.srcZone))) {
-      _srcZone = init.srcZone;
-    } else if (availableZones.contains('wan')) {
-      _srcZone = 'wan';
-    } else {
-      _srcZone = availableZones.isNotEmpty ? availableZones.first : '*';
+    final names = _zones;
+    final old = _old;
+    var src = old?.src.toLowerCase() == 'any' ? '*' : old?.src ?? '';
+    if (src.isEmpty) src = names.contains('wan') ? 'wan' : _first(names, '*');
+    var dest = old?.dest.toLowerCase() == 'any' ? '*' : old?.dest ?? '';
+    if (dest.isEmpty && old == null) {
+      dest = names.contains('lan') ? 'lan' : _first(names, '*');
     }
-
-    if (init != null &&
-        (init.destZone == '*' ||
-            init.destZone == 'any' ||
-            availableZones.contains(init.destZone))) {
-      _destZone = init.destZone;
-    } else if (availableZones.contains('lan')) {
-      _destZone = 'lan';
-    } else {
-      _destZone = availableZones.isNotEmpty ? availableZones.first : '*';
-    }
-
-    _target = init?.target.toUpperCase() ?? 'DROP';
-    if (!['ACCEPT', 'REJECT', 'DROP'].contains(_target)) {
-      _target = 'DROP';
-    }
-
-    _proto = init?.proto.toLowerCase() ?? 'any';
-    if (_proto == 'tcpudp') _proto = 'tcp udp';
-
-    _family = init?.family.toLowerCase() ?? 'any';
-    _enabled = init?.enabled ?? true;
+    _src = src;
+    _dest = dest;
   }
+
+  String _first(List<String> names, String fallback) =>
+      names.isEmpty ? fallback : names.first;
 
   @override
   void dispose() {
-    _nameController.dispose();
-    _srcIpController.dispose();
-    _srcMacController.dispose();
-    _destIpController.dispose();
-    _destPortController.dispose();
+    _name.dispose();
+    _srcIp.dispose();
+    _srcMac.dispose();
+    _destIp.dispose();
+    _destPort.dispose();
     super.dispose();
   }
 
-  bool _isValidPortSpec(String? portSpec) {
-    if (portSpec == null || portSpec.trim().isEmpty) return true;
-    final clean = portSpec.trim().toLowerCase();
-    if (clean == 'any' || clean == 'all' || clean == '*') return true;
-    final parts = clean.split(',');
-    for (final part in parts) {
-      final token = part.trim();
-      if (token.isEmpty) return false;
-      if (token.contains('-')) {
-        final bounds = token.split('-');
-        if (bounds.length != 2) return false;
-        final s = int.tryParse(bounds[0].trim());
-        final e = int.tryParse(bounds[1].trim());
-        if (s == null || e == null || s < 1 || e > 65535 || s > e) return false;
-      } else if (token.contains(':')) {
-        final bounds = token.split(':');
-        if (bounds.length != 2) return false;
-        final s = int.tryParse(bounds[0].trim());
-        final e = int.tryParse(bounds[1].trim());
-        if (s == null || e == null || s < 1 || e > 65535 || s > e) return false;
-      } else {
-        final p = int.tryParse(token);
-        if (p == null || p < 1 || p > 65535) return false;
-      }
+  Future<void> _submit() async {
+    if (!(_form.currentState?.validate() ?? false)) return;
+    final t = firewallText(context);
+    if (!canEdit) {
+      return refuse(
+        t?.readOnly ??
+            'This router account can only view settings, not change them.',
+      );
     }
-    return true;
-  }
-
-  bool _isValidMac(String mac) {
-    final reg = RegExp(r'^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$');
-    return reg.hasMatch(mac.trim());
-  }
-
-  List<String> _parseMacList(String input) {
-    final clean = input.trim();
-    if (clean.isEmpty) return const [];
-    return clean
-        .split(',')
-        .map((m) => m.trim())
-        .where((m) => m.isNotEmpty)
-        .toList();
-  }
-
-  Future<void> _handleSubmit() async {
-    final loc = AppLocalizations.of(context);
-    setState(() => _validationError = null);
-
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
-
-    final appState = ref.read(appStateProvider);
-    final canModify = appState.capabilities?.canModifyFirewall ?? true;
-    if (!canModify) {
-      setState(() {
-        _validationError =
-            loc?.firewallReadOnlyNotice ??
-            'Read-only access: Changes cannot be applied on this router account.';
-      });
-      return;
-    }
-
-    final name = _nameController.text.trim();
-    final srcIp = _srcIpController.text.trim();
-    final macList = _parseMacList(_srcMacController.text);
-    final destIp = _destIpController.text.trim();
-    final destPort = _destPortController.text.trim();
-
-    final isLockoutRisk = await SelfDeviceGuard.isManagementLockoutRisk(
+    final macs = [
+      for (final m in _macs(_srcMac.text)) m.toUpperCase().replaceAll('-', ':'),
+    ];
+    final srcIp = _srcIp.text.trim();
+    final destIp = _destIp.text.trim();
+    final destPort = _destPort.text.trim();
+    if (await wouldLockOutAdmin(
       target: _target,
-      srcZone: _srcZone,
-      destZone: _destZone,
-      srcMac: macList,
+      srcZone: _src,
+      destZone: _dest,
+      srcMac: macs,
       srcIp: srcIp,
       destPort: destPort,
       proto: _proto,
-      routerId:
-          appState.selectedRouter?.id ?? appState.selectedRouter?.ipAddress,
-    );
-    if (isLockoutRisk) {
-      setState(() {
-        _validationError =
-            'Safety guard blocked rule: This DROP/REJECT rule affects the managing device or router management path and would cause network lockout.';
-      });
-      return;
+      managementPorts: await writer.managementPorts(),
+      routerId: writer.routerId,
+    )) {
+      return refuse(
+        'Safety guard blocked rule: This DROP/REJECT rule affects the '
+        'managing device or router management path and would cause network '
+        'lockout.',
+      );
     }
-
-    final preservedRawValues = Map<String, dynamic>.from(
-      widget.initialRule?.rawUciValues ?? const {},
+    if (!mounted) return;
+    final name = _name.text.trim();
+    final values = <String, Object?>{
+      'name': name,
+      'src': _src,
+      'dest': ?(_dest.isEmpty ? null : _dest),
+      'target': _target,
+      'enabled': _enabled ? '1' : '0',
+      'proto': ?(_proto == 'any' ? null : _proto),
+      'src_mac': ?(macs.isEmpty
+          ? null
+          : (macs.length == 1 ? macs.first : macs)),
+      'src_ip': ?(srcIp.isEmpty ? null : srcIp),
+      'dest_ip': ?(destIp.isEmpty ? null : destIp),
+      'dest_port': ?(destPort.isEmpty ? null : destPort),
+      'family': ?(_family == 'any' ? null : _family),
+    };
+    final old = _old;
+    await save(
+      () => old == null
+          ? writer.addRule(values)
+          : writer.saveRule(old.section, values, [
+              for (final key in const [
+                'proto',
+                'src_mac',
+                'src_ip',
+                'dest_ip',
+                'dest_port',
+                'family',
+              ])
+                if (!values.containsKey(key) && old.options.containsKey(key))
+                  key,
+            ]),
+      done: old == null
+          ? 'Security rule "$name" created.'
+          : 'Security rule "$name" updated.',
+      failed: "Couldn't save the rule.",
     );
-
-    final candidate = FirewallCustomRule(
-      sectionKey: widget.initialRule?.sectionKey ?? '',
-      name: name,
-      srcZone: _srcZone,
-      destZone: _destZone,
-      target: _target,
-      enabled: _enabled,
-      isUnrecognizedTarget: false,
-      proto: _proto,
-      srcMac: macList,
-      srcIp: srcIp.isNotEmpty ? srcIp : null,
-      destIp: destIp.isNotEmpty ? destIp : null,
-      destPort: destPort.isNotEmpty ? destPort : null,
-      family: _family,
-      position: widget.initialRule?.position,
-      rawUciValues: preservedRawValues,
-    );
-
-    setState(() => _isSubmitting = true);
-    try {
-      final bool success;
-      if (_isEditing) {
-        success = await appState.updateFirewallCustomRule(
-          candidate,
-          context: mounted ? context : null,
-        );
-      } else {
-        success = await appState.addFirewallCustomRule(
-          candidate,
-          context: mounted ? context : null,
-        );
-      }
-
-      if (!mounted) return;
-
-      if (success) {
-        ksSay(
-          context,
-          _isEditing
-              ? 'Security rule "$name" updated.'
-              : 'Security rule "$name" created.',
-        );
-        Navigator.of(context).pop(true);
-      } else {
-        setState(() {
-          _isSubmitting = false;
-          _validationError = 'Failed to save security rule configuration.';
-        });
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isSubmitting = false;
-        _validationError = 'Error: $e';
-      });
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final appState = ref.watch(appStateProvider);
-    final supportsIpv6 =
-        appState.capabilities?.supportsIpv6InternetFirewall ?? false;
-    final zones = widget.overview.zones.map((z) => z.name).toList();
-    final zoneValues = ['*', ...zones];
-    if (_srcZone == 'any') _srcZone = '*';
-    if (_destZone == 'any') _destZone = '*';
-    if (!zoneValues.contains(_srcZone)) _srcZone = zoneValues.first;
-    if (!zoneValues.contains(_destZone)) _destZone = zoneValues.first;
-    String cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
-    final zoneOptions = [for (final z in zoneValues) (z, cap(zoneName(z)))];
-
+    final supportsV6 = ref.watch(reviewerProvider);
+    final from = ['*', ..._zones];
+    if (!from.contains(_src)) from.add(_src);
+    final to = ['*', ..._zones];
+    if (!to.contains(_dest)) to.add(_dest);
     return KsFormPage(
-      title: _isEditing ? 'Change the rule' : 'Write a rule',
+      title: _old == null ? 'Write a rule' : 'Change the rule',
       subtitle: 'What to do with traffic that matches',
-      action: _isEditing ? 'Save' : 'Add',
-      busy: _isSubmitting,
-      formKey: _formKey,
-      onAction: _handleSubmit,
+      action: _old == null ? 'Add' : 'Save',
+      busy: busy,
+      formKey: _form,
+      onAction: _submit,
       children: [
         KsField(
           label: 'Name',
-          controller: _nameController,
+          controller: _name,
           hint: 'For example Block old camera',
           validator: (v) => (v ?? '').trim().isEmpty ? 'Give it a name.' : null,
         ),
         KsChoice<String>(
           label: 'Do this',
           value: _target,
-          options: const [
-            ('ACCEPT', 'Let it through'),
-            ('REJECT', 'Block it and say so'),
-            ('DROP', 'Block it silently'),
-          ],
+          options: _targets,
           onChanged: (v) => setState(() => _target = v),
         ),
         const KsSection('When it comes from'),
         KsChoice<String>(
           label: 'Zone',
-          value: _srcZone,
-          options: zoneOptions,
-          onChanged: (v) => setState(() => _srcZone = v),
+          value: _src,
+          options: [for (final z in from) (z, _cap(zoneName(z)))],
+          onChanged: (v) => setState(() => _src = v),
         ),
         KsField(
           label: 'Address (optional)',
-          controller: _srcIpController,
+          controller: _srcIp,
           hint: '203.0.113.50 or 203.0.113.0/24',
           validator: (v) {
-            final t = (v ?? '').trim();
-            if (t.isEmpty || FirewallValidator.isValidIpOrCidr(t)) return null;
-            return 'Use an address like 203.0.113.50.';
+            final text = (v ?? '').trim();
+            return text.isEmpty || isIpOrCidr(text)
+                ? null
+                : 'Use an address like 203.0.113.50.';
           },
         ),
         KsField(
           label: 'Device addresses (optional)',
-          controller: _srcMacController,
+          controller: _srcMac,
           hint: 'AA:BB:CC:DD:EE:FF',
           help: 'Separate several with commas',
           validator: (v) {
-            for (final m in _parseMacList(v ?? '')) {
-              if (!_isValidMac(m)) return '"$m" isn\'t a device address.';
+            for (final m in _macs(v ?? '')) {
+              if (!_mac.hasMatch(m)) return '"$m" isn\'t a device address.';
             }
             return null;
           },
@@ -335,58 +231,61 @@ class _AdvancedCustomRuleDialogState
         const KsSection('And goes to'),
         KsChoice<String>(
           label: 'Zone',
-          value: _destZone,
-          options: zoneOptions,
-          onChanged: (v) => setState(() => _destZone = v),
+          value: _dest,
+          options: [
+            for (final z in to)
+              (z, z.isEmpty ? 'The router itself' : _cap(zoneName(z))),
+          ],
+          onChanged: (v) => setState(() => _dest = v),
         ),
         KsField(
           label: 'Address (optional)',
-          controller: _destIpController,
+          controller: _destIp,
           hint: '192.168.1.100 or 192.168.1.0/24',
           validator: (v) {
-            final t = (v ?? '').trim();
-            if (t.isEmpty || FirewallValidator.isValidIpOrCidr(t)) return null;
-            return 'Use an address like 192.168.1.100.';
+            final text = (v ?? '').trim();
+            return text.isEmpty || isIpOrCidr(text)
+                ? null
+                : 'Use an address like 192.168.1.100.';
           },
         ),
         KsField(
           label: 'Port (optional)',
-          controller: _destPortController,
+          controller: _destPort,
           hint: '80, 443 or 8000-8080',
-          validator: (v) =>
-              _isValidPortSpec(v) ? null : 'Use ports from 1 to 65535.',
+          validator: (v) {
+            final text = (v ?? '').trim();
+            return text.isEmpty || validPorts(text)
+                ? null
+                : 'Use ports from 1 to 65535.';
+          },
         ),
         const KsSection('Details'),
         KsChoice<String>(
           label: 'Kind of traffic',
           value: _proto,
-          options: const [
-            ('any', 'Any'),
-            ('tcp', 'TCP'),
-            ('udp', 'UDP'),
-            ('tcp udp', 'TCP and UDP'),
-            ('icmp', 'Ping (ICMP)'),
-          ],
+          options: _protoOptions,
           onChanged: (v) => setState(() => _proto = v),
         ),
         KsChoice<String>(
           label: 'Address type',
           value: _family,
-          help: supportsIpv6 ? null : "This router's firewall can't do IPv6",
+          help: supportsV6 || _family == 'ipv6'
+              ? null
+              : "This router's firewall can't do IPv6",
           options: [
             ('any', 'IPv4 and IPv6'),
             ('ipv4', 'IPv4 only'),
-            if (supportsIpv6 || _family == 'ipv6') ('ipv6', 'IPv6 only'),
+            if (supportsV6 || _family == 'ipv6') ('ipv6', 'IPv6 only'),
           ],
           onChanged: (v) => setState(() => _family = v),
         ),
         KsSwitchRow(
           title: 'On',
-          subtitle: 'Turn off to keep it without using it',
           value: _enabled,
           onChanged: (v) => setState(() => _enabled = v),
         ),
-        if (_validationError != null) KsBanner(_validationError!, bad: true),
+        if (banner != null) KsBanner(banner!, bad: true),
       ],
     );
   }

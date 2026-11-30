@@ -1,0 +1,13 @@
+{
+ "values": {
+  "modem_1": {
+   ".anonymous": false,
+   ".type": "modem-device",
+   ".name": "modem_1",
+   ".index": 0,
+   "name": "Quectel RM520N",
+   "alias": "5G",
+   "enabled": "1"
+  }
+ }
+}

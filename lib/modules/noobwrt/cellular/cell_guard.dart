@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/foundation.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
 import '../history/helper_installer.dart';
 import '../noob_rpc.dart';
@@ -57,15 +57,18 @@ class GuardState {
 }
 
 class CellGuard {
-  CellGuard(AppState app, {GuardCall? call})
-    : _app = app,
-      _call = call ?? ((m, p) => noobCall(app, 'keystone.cellguard', m, p));
-  final AppState _app;
+  CellGuard(Ubus bus, {GuardCall? call, NoobRunner? write})
+    : _bus = bus,
+      _write = write,
+      _call = call ?? ((m, p) => noobCall(bus, 'keystone.cellguard', m, p));
+  final Ubus _bus;
+  final NoobRunner? _write;
   final GuardCall _call;
 
   static const package = 'keystone-cellguard';
 
-  HelperInstaller get helper => HelperInstaller(_app, package: package);
+  HelperInstaller get helper =>
+      HelperInstaller(_bus, package: package, write: _write);
 
   Future<GuardState?> info() async {
     try {
@@ -79,7 +82,7 @@ class CellGuard {
   }
 
   Future<GuardState> _do(String method, [Map<String, dynamic>? p]) async {
-    final r = await _call(method, p ?? {});
+    final r = await (_write ?? directRun)(() => _call(method, p ?? {}));
     if (r['error'] != null) throw NoobRpcError('${r['error']}');
     return GuardState.parse(r);
   }

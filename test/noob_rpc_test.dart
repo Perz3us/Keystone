@@ -1,112 +1,127 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import 'package:flutter/widgets.dart' show BuildContext;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/models/router.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/datacap/data_plan_client.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
-import 'package:yet_another_luci_app/services/interfaces/api_service_interface.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/core/net/errors.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/modules/noobwrt/datacap/data_plan_client.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
 
-class _Api extends Fake implements IApiService {
-  _Api(this.reply);
-  final Object reply;
+class _Bus extends Fake implements Ubus {
+  _Bus(this.reply);
+
+  final Future<Json> Function(String object, String method, Json params) reply;
+  final List<String> calls = <String>[];
 
   @override
-  Future<dynamic> call(
-    String ipAddress,
-    String sysauth,
-    bool useHttps, {
-    required String object,
-    required String method,
-    Map<String, dynamic>? params,
-    BuildContext? context,
-  }) async {
-    final r = reply;
-    if (r is Exception) throw r;
-    return r;
+  Future<Json> call(
+    String object,
+    String method,
+    Json params, {
+    Duration? timeout,
+  }) {
+    calls.add('$object $method');
+    return reply(object, method, params);
   }
 }
 
-class _App extends Fake implements AppState {
-  _App(this.apiService);
+_Bus _failing(Object error) => _Bus((_, _, _) => Future<Json>.error(error));
 
-  @override
-  final IApiService apiService;
-
-  @override
-  String get sysauth => 'token';
-
-  @override
-  Router get selectedRouter => Router(
-    id: '1',
-    ipAddress: '192.168.1.1',
-    username: 'root',
-    password: '',
-    useHttps: false,
-  );
-}
-
-Future<String> _error(int code) async {
+Future<Object> _caught(Ubus bus) async {
   try {
-    await noobCall(_App(_Api([code])), 'file', 'read', {'path': '/x'});
-  } on NoobRpcError catch (e) {
-    return e.message;
+    await noobCall(bus, 'file', 'read', {'path': '/x'});
+  } catch (e) {
+    return e;
   }
   return 'no error';
 }
 
+String _text(Object e) => (e as NoobRpcError).message;
+
 void main() {
-  test('ubus status codes map to their real names', () async {
-    expect(await _error(1), 'Invalid command');
-    expect(await _error(2), 'Invalid argument');
-    expect(await _error(3), 'Method not found');
-    expect(await _error(4), 'Not found');
-    expect(await _error(5), 'No data');
-    expect(await _error(6), 'Permission denied');
-    expect(await _error(7), 'Timed out');
-    expect(await _error(8), 'Not supported');
-    expect(await _error(42), 'Error 42');
+  test('core errors map to the module errors', () async {
+    expect(await _caught(_failing(CoreError.denied())), NoobRpcError.refused);
+    expect(await _caught(_failing(CoreError.timeout())), NoobRpcError.slow);
+    expect(_text(await _caught(_failing(CoreError.notFound()))), 'Not found');
+    expect(
+      _text(await _caught(_failing(CoreError.methodMissing()))),
+      'Method not found',
+    );
+    expect(
+      _text(await _caught(_failing(CoreError.sessionLost()))),
+      'Not signed in to a router',
+    );
   });
 
-  test('a zero status returns the data', () async {
-    final r = await noobCall(
-      _App(
-        _Api([
-          0,
-          {'a': 1},
-        ]),
-      ),
-      'file',
-      'read',
-    );
+  test('other ubus statuses keep their real names', () async {
+    Future<String> status(int code) async =>
+        _text(await _caught(_failing(CoreError.ubus(code))));
+    expect(await status(1), 'Invalid command');
+    expect(await status(2), 'Invalid argument');
+    expect(await status(5), 'No data');
+    expect(await status(8), 'Not supported');
+    expect(await status(42), 'Error 42');
+  });
+
+  test('errors the module does not know are passed on', () async {
+    expect(await _caught(_failing(CoreError.unreachable())), isA<CoreError>());
+  });
+
+  test('a good reply returns the data', () async {
+    final r = await noobCall(_Bus((_, _, _) async => {'a': 1}), 'file', 'read');
     expect(r, {'a': 1});
   });
 
-  test('a package that is not installed reads as missing', () async {
-    Future<Object> fail(String message) async {
-      try {
-        await noobCall(
-          _App(_Api(Exception('RPC error: $message'))),
-          'keystone.alerts',
-          'info',
-        );
-      } catch (e) {
-        return e;
-      }
-      return 'no error';
-    }
+  test('a commit the router refuses falls back to apply', () async {
+    final bus = _Bus((object, method, _) async {
+      if (method == 'commit') throw CoreError.denied();
+      return {};
+    });
+    await noobUciCommit(bus, 'fxs');
+    expect(bus.calls, ['uci commit', 'uci apply']);
+  });
 
-    final missing = await fail('Object not found');
-    expect(missing, isA<NoobRpcError>());
-    expect((missing as NoobRpcError).message, 'Not found');
-    expect(keystoneMissing(missing), isTrue);
-    expect(
-      ((await fail('Method not found')) as NoobRpcError).message,
-      'Method not found',
+  test('another commit failure is not swallowed', () async {
+    final bus = _failing(CoreError.timeout());
+    await expectLater(noobUciCommit(bus, 'fxs'), throwsA(NoobRpcError.slow));
+    expect(bus.calls, ['uci commit']);
+  });
+
+  test('uci sections come back in file order', () async {
+    final bus = _Bus(
+      (_, _, _) async => {
+        'values': {
+          'b': {'.name': 'b', '.index': 2},
+          'a': {'.name': 'a', '.index': 0},
+          'c': {'.name': 'c', '.index': 1},
+        },
+      },
     );
-    final slow = await fail('Timeout');
-    expect(slow, same(NoobRpcError.slow));
-    expect(keystoneMissing(slow), isFalse);
+    final list = await noobUciSections(bus, 'x');
+    expect([for (final s in list) s['.name']], ['a', 'c', 'b']);
+  });
+
+  test('uci set stages and then commits', () async {
+    final bus = _Bus((_, _, _) async => {});
+    await noobUciSet(bus, 'fxs', 'main', {'a': '1'});
+    expect(bus.calls, ['uci set', 'uci commit']);
+  });
+
+  test('the signed-out bus says no router', () async {
+    final container = ProviderContainer(
+      overrides: [activeSessionProvider.overrideWithValue(null)],
+    );
+    addTearDown(container.dispose);
+    final bus = noobBusFor(container);
+    expect(_text(await _caught(bus)), 'Not signed in to a router');
+    await expectLater(bus.list('uci'), throwsA(isA<NoobRpcError>()));
+  });
+
+  test('a package that is not installed reads as missing', () async {
+    final missing = await _caught(_failing(CoreError.notFound()));
+    expect(keystoneMissing(missing), isTrue);
+    expect(keystoneMissing(NoobRpcError.slow), isFalse);
+    expect(keystoneMissing(NoobRpcError.refused), isTrue);
   });
 }

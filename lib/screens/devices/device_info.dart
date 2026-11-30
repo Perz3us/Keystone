@@ -1,47 +1,80 @@
-import 'package:yet_another_luci_app/models/client.dart';
-import 'package:yet_another_luci_app/utils/client_naming_helper.dart';
+import 'package:keystone/core/model/devices.dart';
+import 'package:keystone/core/model/enums.dart';
+import 'package:keystone/utils/client_naming_helper.dart';
+
+const _weakWord = 'weak signal';
 
 String? signalWord(int? dbm) {
   if (dbm == null) return null;
   if (dbm >= -60) return 'strong';
-  if (dbm >= -70) return 'good';
-  return 'weak signal';
+  return dbm >= -70 ? 'good' : _weakWord;
 }
 
-bool isWeak(Client c) =>
-    c.connectionType == ConnectionType.wireless &&
-    signalWord(c.signalDbm) == 'weak signal';
+bool isWeak(Device d) =>
+    d.conn == ConnKind.wifi && signalWord(d.signal?.round()) == _weakWord;
 
-double deviceMbps(Client c) => ((c.rxSpeed ?? 0) + (c.txSpeed ?? 0)) * 8 / 1e6;
-
-String deviceLine(Client c) {
-  if (c.connectionType == ConnectionType.wired) return 'Wired';
-  final s = signalWord(c.signalDbm);
-  return s == null ? 'Wi-Fi' : 'Wi-Fi · $s';
+int? wifiBars(int? dbm) {
+  if (dbm == null) return null;
+  if (dbm >= -60) return 4;
+  if (dbm >= -66) return 3;
+  return dbm >= -70 ? 2 : 1;
 }
+
+double _mbps(double? down, double? up) => ((down ?? 0) + (up ?? 0)) * 8 / 1e6;
+
+double deviceMbps(Device d) => _mbps(d.rates?.down, d.rates?.up);
+
+String deviceLine(Device d) {
+  if (d.conn == ConnKind.wired) return 'Wired';
+  final word = signalWord(d.signal?.round());
+  return word == null ? 'Wi-Fi' : 'Wi-Fi · $word';
+}
+
+String _fallbackName(Device d) => d.name ?? d.hostname ?? d.mac ?? '';
 
 class DeviceGroups {
-  const DeviceGroups(this.using, this.quiet, this.paused);
+  const DeviceGroups(
+    this.using,
+    this.quiet,
+    this.paused, [
+    this.weak = const [],
+  ]);
 
-  final List<Client> using;
+  final List<Device> weak;
 
-  final List<Client> quiet;
-  final List<Client> paused;
+  final List<Device> using;
+  final List<Device> quiet;
+  final List<Device> paused;
 
-  factory DeviceGroups.from(List<Client> online, Set<String> pausedMacs) {
-    final paused = {
-      for (final m in pausedMacs) ClientNamingHelper.normalizeMac(m),
-    };
-    bool isPaused(Client c) =>
-        paused.contains(ClientNamingHelper.normalizeMac(c.macAddress));
-    final active = online.where((c) => !isPaused(c));
-    final using = active.where((c) => deviceMbps(c) >= 0.1).toList()
-      ..sort((a, b) => deviceMbps(b).compareTo(deviceMbps(a)));
-    final quiet = active.where((c) => deviceMbps(c) < 0.1).toList()
-      ..sort(
-        (a, b) =>
-            a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()),
-      );
-    return DeviceGroups(using, quiet, online.where(isPaused).toList());
+  factory DeviceGroups.from(
+    List<Device> online,
+    Set<String> pausedMacs, {
+    String Function(Device d)? nameOf,
+  }) {
+    final held = {for (final m in pausedMacs) canonicalMac(m)};
+    bool stopped(Device d) =>
+        d.paused == true || held.contains(canonicalMac(d.mac ?? ''));
+    final label = nameOf ?? _fallbackName;
+    final live = [
+      for (final d in online)
+        if (!stopped(d)) d,
+    ];
+    final weak = [
+      for (final d in live)
+        if (isWeak(d)) d,
+    ]..sort((a, b) => label(a).toLowerCase().compareTo(label(b).toLowerCase()));
+    live.removeWhere(isWeak);
+    final busy = [
+      for (final d in live)
+        if (deviceMbps(d) >= 0.1) d,
+    ]..sort((a, b) => deviceMbps(b).compareTo(deviceMbps(a)));
+    final idle = [
+      for (final d in live)
+        if (deviceMbps(d) < 0.1) d,
+    ]..sort((a, b) => label(a).toLowerCase().compareTo(label(b).toLowerCase()));
+    return DeviceGroups(busy, idle, [
+      for (final d in online)
+        if (stopped(d)) d,
+    ], weak);
   }
 }

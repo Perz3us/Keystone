@@ -4,11 +4,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/core/source/source.dart';
+import 'package:keystone/core/write/safe_apply.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
+import '../noob_polls.dart';
 import '../noob_rpc.dart';
 import '../noob_widgets.dart';
 import '../cellular/cell_guard.dart';
@@ -22,39 +25,9 @@ import 'modem_controls.dart';
 import 'modem_metrics.dart';
 import 'modem_pages.dart';
 import 'modem_settings.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-const _metricsDir = '/tmp/5gmodem';
-
-Future<List<String>> listModemMetrics(WidgetRef ref) async {
-  final names = await noobListDir(ref.read(appStateProvider), _metricsDir);
-  return names
-      .where((n) => n.startsWith('metrics_') && n.endsWith('.json'))
-      .toList()
-    ..sort();
-}
-
-const _ageSh = r'''t=$(cat "${1%.json}.stamp" 2>/dev/null)
-case "$t" in ''|*[!0-9]*) ;; *) echo $(( $(cut -d. -f1 /proc/uptime) - t )) ;; esac''';
-
-Future<int?> _metricsAge(AppState app, String path) async {
-  try {
-    final r = await noobCall(app, 'file', 'exec', {
-      'command': '/bin/sh',
-      'params': ['-c', _ageSh, 'sh', path],
-    });
-    return int.tryParse('${r['stdout'] ?? ''}'.trim());
-  } catch (_) {
-    return null;
-  }
-}
-
-Future<ModemMetrics> readModemMetrics(WidgetRef ref, String file) async {
-  final app = ref.read(appStateProvider);
-  final path = '$_metricsDir/$file';
-  final age = _metricsAge(app, path);
-  final data = await noobReadJson(app, path);
-  return ModemMetrics(data, age: await age);
-}
+const _screen = 'module:noobwrt_modem';
 
 class ModemScreen extends ConsumerStatefulWidget {
   const ModemScreen({super.key});
@@ -64,45 +37,48 @@ class ModemScreen extends ConsumerStatefulWidget {
 }
 
 class _ModemScreenState extends ConsumerState<ModemScreen> {
-  Timer? _timer;
   List<String> _files = const [];
   String? _file;
   ModemMetrics? _metrics;
   final _live = ValueNotifier<ModemMetrics?>(null);
   String? _error;
   bool _loading = true;
-  late final _locks = FiveGModemLocks(ref.read(appStateProvider));
-  late final _controls = FiveGModemControls(ref.read(appStateProvider));
+  ProviderSubscription<AsyncValue<Reply<ModemMetrics>>>? _sub;
+  late final _bus = noobBus(ref);
+  late final _locks = FiveGModemLocks(_bus, write: _queued);
+  late final _controls = FiveGModemControls(
+    _bus,
+    write: _queued,
+    reviewer: noobReviewer(ref),
+    safe: _safe,
+  );
+
+  SafeApply Function()? get _safe {
+    final session = ref.read(activeSessionProvider);
+    return session == null ? null : () => SafeApply.forSession(session);
+  }
+
+  Future<T> _queued<T>(Future<T> Function() job) =>
+      ref.read(writeQueueProvider).run(job);
 
   @override
   void initState() {
     super.initState();
-    _load();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
+    _findFiles();
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _sub?.close();
     _live.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _findFiles({bool retry = false}) async {
     try {
-      if (_file == null) {
-        _files = await listModemMetrics(ref);
-        if (_files.isEmpty) throw const NoobRpcError('No metrics files');
-        _file = _files.first;
-      }
-      final m = await readModemMetrics(ref, _file!);
-      if (!mounted) return;
-      _live.value = m;
-      setState(() {
-        _metrics = m;
-        _error = null;
-        _loading = false;
-      });
+      _files = await listModemMetrics(_bus);
+      if (_files.isEmpty) throw const NoobRpcError('No metrics files');
+      if (mounted) _pick(_files.first, retry: retry);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -112,33 +88,71 @@ class _ModemScreenState extends ConsumerState<ModemScreen> {
     }
   }
 
+  void _pick(String file, {bool retry = false}) {
+    _sub?.close();
+    final arg = (ref.read(activeRouterIdProvider), file);
+    setState(() => _file = file);
+    _sub = ref.listenManual(fiveGMetricsProvider(arg), _onReply);
+    if (retry) ref.read(fiveGMetricsProvider(arg).notifier).retry();
+  }
+
+  void _onReply(
+    AsyncValue<Reply<ModemMetrics>>? _,
+    AsyncValue<Reply<ModemMetrics>> next,
+  ) {
+    if (next.isLoading) return;
+    final reply = next.valueOrNull;
+    var m = reply?.data;
+    if (m != null && reply!.origin == Origin.cache && m.age != null) {
+      m = ModemMetrics(
+        m.raw,
+        age: m.age! + DateTime.now().difference(reply.at).inSeconds,
+      );
+    }
+    if (m != null && !next.hasError) _live.value = m;
+    setState(() {
+      if (m != null && !next.hasError) _metrics = m;
+      _error = next.hasError ? next.error.toString() : null;
+      _loading = false;
+    });
+  }
+
+  Future<void> _load() {
+    final file = _file;
+    if (file == null) return _findFiles();
+    final arg = (ref.read(activeRouterIdProvider), file);
+    return ref.read(fiveGMetricsProvider(arg).notifier).refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     final body = _body();
-    return NoobPage(
-      title: 'Modem',
-      body: body is _Sections ? null : body,
-      onRefresh: _load,
-      actions: [
-        if (_files.length > 1)
-          PopupMenuButton<String>(
-            tooltip: 'Which SIM',
-            color: context.ks.sheet,
-            icon: Icon(Icons.sim_card_outlined, color: context.ks.mu),
-            onSelected: (f) {
-              setState(() => _file = f);
-              _load();
-            },
-            itemBuilder: (_) => [
-              for (final f in _files)
-                PopupMenuItem(
-                  value: f,
-                  child: Text(f.replaceAll(RegExp(r'^metrics_|_?\.json$'), '')),
-                ),
-            ],
-          ),
-      ],
-      children: body is _Sections ? body.children : null,
+    return VisibleWhile(
+      screen: _screen,
+      child: NoobPage(
+        title: 'Modem',
+        body: body is _Sections ? null : body,
+        onRefresh: _load,
+        actions: [
+          if (_files.length > 1)
+            PopupMenuButton<String>(
+              tooltip: 'Which SIM',
+              color: context.ks.sheet,
+              icon: Icon(LucideIcons.cardSim, color: context.ks.mu),
+              onSelected: _pick,
+              itemBuilder: (_) => [
+                for (final f in _files)
+                  PopupMenuItem(
+                    value: f,
+                    child: Text(
+                      f.replaceAll(RegExp(r'^metrics_|_?\.json$'), ''),
+                    ),
+                  ),
+              ],
+            ),
+        ],
+        children: body is _Sections ? body.children : null,
+      ),
     );
   }
 
@@ -154,18 +168,19 @@ class _ModemScreenState extends ConsumerState<ModemScreen> {
             'starts collecting.',
         error: _error,
         onRetry: () {
+          _sub?.close();
           setState(() {
             _loading = true;
             _file = null;
           });
-          _load();
+          _findFiles(retry: true);
         },
       );
     }
-    final app = ref.read(appStateProvider);
+    final bus = _bus;
     final file = _file!;
     Future<bool> online() async =>
-        (await readModemMetrics(ref, file)).connected;
+        (await readModemMetrics(bus, file)).connected;
     final bands = m.carriers.map((c) => c.band.split(' ').first).join(' + ');
     final sim = [
       if (m['simslot'] case final s?) 'SIM $s',
@@ -181,7 +196,7 @@ class _ModemScreenState extends ConsumerState<ModemScreen> {
       ),
       NoobSection(
         title: 'Signal',
-        icon: Icons.signal_cellular_alt,
+        icon: LucideIcons.signal,
         children: [
           NoobRow(
             'Strength (RSRP)',
@@ -203,16 +218,14 @@ class _ModemScreenState extends ConsumerState<ModemScreen> {
         ],
       ),
       const SizedBox(height: 16),
-      HistoryRow(app: app),
+      const HistoryRow(),
       KsRow(
+        leading: const Icon(LucideIcons.radar),
         title: 'Aim the antenna',
         subtitle: 'Live signal with a tone',
         onTap: () {
           Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) =>
-                  AlignScreen(read: () => readModemMetrics(ref, file)),
-            ),
+            MaterialPageRoute<void>(builder: (_) => AlignScreen(file: file)),
           );
         },
       ),
@@ -224,22 +237,28 @@ class _ModemScreenState extends ConsumerState<ModemScreen> {
       ),
       const SizedBox(height: 16),
       ModemPageRow(
+        icon: LucideIcons.radioTower,
         title: 'Towers and bands',
         subtitle: bands.isEmpty ? 'Carriers, bands and cell lock' : bands,
+        screen: _screen,
         live: _live,
-        children: (_) => _towers(_live.value ?? m, app),
+        children: (_) => _towers(_live.value ?? m),
       ),
       ModemPageRow(
+        icon: LucideIcons.cardSim,
         title: 'SIM and APN',
         subtitle: sim.isEmpty ? 'SIM, APN and roaming' : sim,
+        screen: _screen,
         live: _live,
         children: (_) => [
           SimSettings(key: const ValueKey('sim-settings'), controls: _controls),
         ],
       ),
       ModemPageRow(
+        icon: LucideIcons.zap,
         title: 'Speed options',
         subtitle: 'Carrier aggregation and 256QAM',
+        screen: _screen,
         live: _live,
         children: (_) => [
           SpeedOptions(
@@ -249,23 +268,25 @@ class _ModemScreenState extends ConsumerState<ModemScreen> {
         ],
       ),
       ModemPageRow(
+        icon: LucideIcons.info,
         title: 'Modem details',
         subtitle: 'All readings, addresses and restart',
+        screen: _screen,
         live: _live,
         children: (_) => _details(_live.value ?? m, online),
       ),
     ]);
   }
 
-  List<Widget> _towers(ModemMetrics m, AppState app) => [
-    ...valueRows('The tower', Icons.cell_tower, [
+  List<Widget> _towers(ModemMetrics m) => [
+    ...valueRows('The tower', LucideIcons.radioTower, [
       ('Network', m['operator_name']),
       ('Tower (eNB)', m['enbid']),
       ('Cell ID', m['cid_dec']),
       ('Area (TAC)', m['tac_dec']),
       ('Roaming', m['roaming'] == '1' ? 'Yes' : null),
     ]),
-    ...valueRows('Carriers', Icons.stacked_bar_chart, [
+    ...valueRows('Carriers', LucideIcons.chartColumnStacked, [
       for (final c in m.carriers)
         (c.label, '${c.band}\nPCI ${c.pci ?? '-'}  EARFCN ${c.earfcn ?? '-'}'),
     ]),
@@ -273,13 +294,13 @@ class _ModemScreenState extends ConsumerState<ModemScreen> {
       key: const ValueKey('lock-controls'),
       locks: _locks,
       nearby: FiveGBands.nearby(m.raw['neighbors']),
-      towers: PreferredTowers(app),
-      guard: CellGuard(app),
+      towers: PreferredTowers(_bus, write: _queued),
+      guard: CellGuard(_bus, write: _queued),
     ),
   ];
 
   List<Widget> _details(ModemMetrics m, Future<bool> Function() online) => [
-    ...valueRows('Connection', Icons.public, [
+    ...valueRows('Connection', LucideIcons.globe, [
       ('IPv4', m['ipaddr']),
       ('IPv6', m['ipaddr6']),
       ('APN', m['iface_apn']),
@@ -293,11 +314,11 @@ class _ModemScreenState extends ConsumerState<ModemScreen> {
             : '${m['operator_mcc']} / ${m['operator_mnc'] ?? '-'}',
       ),
     ]),
-    ...valueRows('Other signal readings', Icons.signal_cellular_alt, [
+    ...valueRows('Other signal readings', LucideIcons.signal, [
       ('Power (RSSI)', _unit(m['rssi'], 'dBm')),
       ('Bars (CSQ)', m['csq']),
     ]),
-    ...valueRows('Modem and SIM', Icons.memory, [
+    ...valueRows('Modem and SIM', LucideIcons.cpu, [
       ('Model', m['modem']),
       ('Firmware', m['firmware']),
       ('Temperature', m.temperature),
@@ -361,7 +382,7 @@ class _ModemScreenState extends ConsumerState<ModemScreen> {
               value: pct / 100,
               minHeight: 6,
               backgroundColor: ks.line,
-              color: m.rsrpQuality.tone(ks),
+              color: m.rsrpQuality.fill(ks),
             ),
           ),
         ],

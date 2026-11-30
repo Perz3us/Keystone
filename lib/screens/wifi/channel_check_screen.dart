@@ -1,37 +1,16 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/screens/wifi/channel_check.dart';
+import 'package:keystone/screens/wifi/wifi_writer.dart';
+import 'package:keystone/screens/wifi/wifi_ui.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-import 'channel_check.dart';
-
-export 'channel_check.dart' show ScanUnsupported;
-
-Future<List<Map<String, dynamic>>> scanWifi(AppState app, String device) async {
-  final Map<String, dynamic> r;
-  try {
-    r = await noobCall(app, 'iwinfo', 'scan', {'device': device});
-  } on NoobRpcError catch (e) {
-    if (const {
-      'Not supported',
-      'Invalid argument',
-      'Not found',
-      'No data',
-    }.contains(e.message)) {
-      throw const ScanUnsupported();
-    }
-    rethrow;
-  }
-  final rows = r['results'];
-  return [
-    if (rows is List)
-      for (final n in rows)
-        if (n is Map) Map<String, dynamic>.from(n),
-  ];
-}
+Future<List<Map<String, dynamic>>> scanWifi(
+  WifiWriter writer,
+  String device,
+) async => [
+  for (final row in await writer.scan(device)) Map<String, dynamic>.from(row),
+];
 
 class ChannelCheckScreen extends StatefulWidget {
   const ChannelCheckScreen({
@@ -44,7 +23,6 @@ class ChannelCheckScreen extends StatefulWidget {
 
   final Future<List<Map<String, dynamic>>> Function() scan;
   final bool is5g;
-
   final int current;
   final Set<int> allowed;
 
@@ -53,109 +31,126 @@ class ChannelCheckScreen extends StatefulWidget {
 }
 
 class _ChannelCheckScreenState extends State<ChannelCheckScreen> {
-  List<ChannelLoad>? _loads;
-  List<ChannelLoad> _heard = const [];
-  int? _pick;
-  String? _error;
+  List<Map<String, dynamic>>? _found;
+  Object? _error;
+  int _round = 0;
 
   @override
   void initState() {
     super.initState();
-    _run();
+    _load();
   }
 
-  Future<void> _run() async {
+  Future<void> _load() async {
+    final round = ++_round;
     setState(() {
-      _loads = null;
+      _found = null;
       _error = null;
     });
     try {
-      final scan = await widget.scan();
-      final loads = channelLoads(scan, is5g: widget.is5g);
-      _pick = suggestChannel(
-        loads,
-        is5g: widget.is5g,
-        current: widget.current,
-        allowed: widget.allowed,
-      );
-      final heard = channelLoads(scan, is5g: true);
-      _heard = [
-        ...heard,
-        if (widget.current > 0 &&
-            heard.every((l) => l.channel != widget.current))
-          ChannelLoad(widget.current, 0, null),
-      ]..sort((a, b) => a.channel.compareTo(b.channel));
-      _loads = loads;
-    } on ScanUnsupported {
-      _error = "This router can't scan on this band";
-    } catch (_) {
-      _error =
-          "Couldn't scan. Check you're on the router's Wi-Fi and try again.";
+      final rows = await widget.scan();
+      if (mounted && round == _round) setState(() => _found = rows);
+    } catch (e) {
+      if (mounted && round == _round) setState(() => _error = e);
     }
-    if (mounted) setState(() {});
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(final BuildContext context) {
     final ks = context.ks;
-    final loads = _loads, pick = _pick;
+    final found = _found;
     return KsPage(
       title: 'Check channels',
-      back: widget.is5g ? '5 GHz' : '2.4 GHz',
-      onRefresh: _run,
+      onRefresh: _load,
       children: [
-        if (_error != null) ...[
-          KsBanner(_error!, bad: true),
-          const SizedBox(height: 16),
-          OutlinedButton(onPressed: _run, child: const Text('Try again')),
-        ] else if (loads == null || pick == null) ...[
-          const LinearProgressIndicator(minHeight: 2),
-          const SizedBox(height: 10),
-          Text(
-            'Listening for nearby networks…',
-            style: KeystoneType.secondary(ks.mu),
+        if (_error != null)
+          ..._failed(ks)
+        else if (found == null) ...[
+          gap(24),
+          const Center(child: CircularProgressIndicator()),
+          gap(16),
+          Center(
+            child: Text(
+              'Listening for nearby networks…',
+              style: KeystoneType.body(ks.mu),
+            ),
           ),
-        ] else ...[
-          Text(
-            pick == widget.current
-                ? 'Channel $pick is already the quietest'
-                : 'Channel $pick is the quietest',
-            style: KeystoneType.sheetTitle(ks.tx),
-          ),
-          if (pick != widget.current) ...[
-            const SizedBox(height: 6),
-            Text(
-              'Wi-Fi drops for a few seconds while it switches, and this phone '
-              'may need to reconnect.',
-              style: KeystoneType.secondary(ks.mu),
-            ),
-            const SizedBox(height: 14),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(pick),
-              child: Text('Use channel $pick'),
-            ),
-          ],
-          const KsSection('Nearby'),
-          if (_heard.isEmpty) const KsNote('No other networks heard'),
-          for (final l in _heard)
-            KsRow(
-              title: 'Channel ${l.channel}',
-              subtitle: l.networks == 0
-                  ? 'No networks'
-                  : [
-                      '${l.networks} network${l.networks == 1 ? '' : 's'}',
-                      if (l.strongest != null) 'loudest ${l.strongest} dBm',
-                    ].join(' · '),
-              trailing: l.channel == widget.current
-                  ? Text('Yours', style: KeystoneType.caption(ks.ac))
-                  : null,
-            ),
-          if (!widget.is5g && _heard.isNotEmpty)
-            const KsNote(
-              'Networks up to two channels away get in the way too.',
-            ),
-        ],
+        ] else
+          ..._result(ks, found),
       ],
     );
+  }
+
+  List<Widget> _failed(KeystoneColors ks) {
+    final unsupported = _error is ScanUnsupported;
+    return [
+      KsNote(
+        unsupported
+            ? "This router can't scan on this band"
+            : "Couldn't scan. Check you're on the router's Wi-Fi and try again.",
+        action: 'Try again',
+        onAction: _load,
+      ),
+    ];
+  }
+
+  List<Widget> _result(KeystoneColors ks, List<Map<String, dynamic>> found) {
+    final is5g = widget.is5g;
+    final spread = channelLoads(found, is5g: is5g);
+    final best = suggestChannel(
+      spread,
+      is5g: is5g,
+      current: widget.current,
+      allowed: widget.allowed,
+    );
+    final own = {for (final l in channelLoads(found, is5g: true)) l.channel: l};
+    final channels = {
+      ...own.keys,
+      if (widget.current > 0) widget.current,
+    }.toList()..sort();
+    final same = best == widget.current;
+    return [
+      Text(
+        same
+            ? 'Channel $best is already the quietest'
+            : 'Channel $best is the quietest',
+        style: KeystoneType.sheetTitle(ks.tx),
+      ),
+      if (!same) ...[
+        gap(6),
+        Text(
+          'Wi-Fi drops for a few seconds while it switches, and this phone '
+          'joins again by itself.',
+          style: KeystoneType.secondary(ks.mu),
+        ),
+        gap(12),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(best),
+          child: Text('Use channel $best'),
+        ),
+      ],
+      const KsSection('Nearby'),
+      for (final c in channels)
+        KsRow(
+          title: 'Channel $c',
+          subtitle: _line(own[c]),
+          chevron: false,
+          trailing: c == widget.current
+              ? Text('Yours', style: KeystoneType.secondary(ks.ac))
+              : null,
+        ),
+      if (own.isEmpty)
+        const KsNote('No other networks heard')
+      else if (!is5g)
+        const KsNote('Networks up to two channels away get in the way too.'),
+    ];
+  }
+
+  String _line(ChannelLoad? l) {
+    if (l == null || l.networks == 0) return 'No networks';
+    final count = l.networks == 1 ? '1 network' : '${l.networks} networks';
+    return l.strongest == null
+        ? count
+        : '$count · strongest ${l.strongest} dBm';
   }
 }

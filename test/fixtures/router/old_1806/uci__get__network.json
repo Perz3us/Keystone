@@ -1,0 +1,27 @@
+{
+ "values": {
+  "lan": {
+   ".anonymous": false,
+   ".type": "interface",
+   ".name": "lan",
+   ".index": 0,
+   "proto": "static",
+   "ifname": "eth0.1"
+  },
+  "cfg03": {
+   ".anonymous": true,
+   ".type": "switch",
+   ".name": "cfg03",
+   ".index": 1,
+   "name": "switch0"
+  },
+  "cfg04": {
+   ".anonymous": true,
+   ".type": "switch_vlan",
+   ".name": "cfg04",
+   ".index": 2,
+   "device": "switch0",
+   "vlan": "1"
+  }
+ }
+}

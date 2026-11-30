@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/cellular/cellular_data.dart';
+import 'package:keystone/modules/noobwrt/cellular/cellular_data.dart';
 
 void main() {
   test('cell_info keeps headings and grades bars', () {

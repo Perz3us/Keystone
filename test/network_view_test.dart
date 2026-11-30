@@ -1,29 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/models/interface.dart';
-import 'package:yet_another_luci_app/screens/network/network_screen.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/core/model/network.dart';
+import 'package:keystone/screens/network/network_screen.dart';
 
-NetworkInterface _i(
+NetInterface _i(
   String name,
   String proto, {
   bool up = true,
   String? ip,
   String? gw,
-}) => NetworkInterface(
-  name: name,
-  isUp: up,
-  protocol: proto,
-  uptime: up ? 7200 : 0,
-  device: 'eth0',
-  ipAddress: ip,
-  gateway: gw,
-  dnsServers: const [],
-  stats: const {'rx_bytes': 2000000000, 'tx_bytes': 300000000},
-);
+}) => NetInterface.fromJson({
+  'name': name,
+  'up': up,
+  'proto': proto,
+  'uptime': up ? 7200 : 0,
+  'device': 'eth0',
+  'ipv4': [?ip],
+  'gateway': gw,
+  'rx': 2000000000,
+  'tx': 300000000,
+});
 
-Widget _app(Widget w) =>
-    MaterialApp(theme: KeystoneTheme.buildLightTheme(), home: w);
+Widget _app(Widget w) => MaterialApp(theme: keystoneLight(), home: w);
 
 void main() {
   test('connections in plain words', () {
@@ -38,16 +37,16 @@ void main() {
   });
 
   test('reads the dump: drops loopback, puts the internet first', () {
-    final list = readConnections({
-      'interfaceDump': {
-        'interface': [
-          {'interface': 'loopback', 'up': true, 'proto': 'static'},
-          {'interface': 'lan', 'up': true, 'proto': 'static'},
-          {'interface': 'wan', 'up': false, 'proto': 'dhcp'},
-          {'interface': 'modem', 'up': true, 'proto': 'qmiraw'},
+    final list = readConnections(
+      NetworkData.fromJson({
+        'interfaces': [
+          {'name': 'loopback', 'up': true, 'proto': 'static'},
+          {'name': 'lan', 'up': true, 'proto': 'static'},
+          {'name': 'wan', 'up': false, 'proto': 'dhcp'},
+          {'name': 'modem', 'up': true, 'proto': 'qmiraw'},
         ],
-      },
-    });
+      }),
+    );
     expect([for (final i in list) i.name], ['modem', 'lan', 'wan']);
   });
 
@@ -61,7 +60,7 @@ void main() {
             _i('modem', 'qmiraw', ip: '10.55.85.5'),
             _i('wan', 'dhcp', up: false),
           ],
-          onOpen: (i) => opened.add(i.name),
+          onOpen: (i) => opened.add(i.label),
           onAddresses: () => addresses++,
         ),
       ),
@@ -72,6 +71,21 @@ void main() {
     await t.tap(find.text('Addresses and DNS'));
     expect(opened, ['modem']);
     expect(addresses, 1);
+  });
+
+  test('address, mask, gateway and IPv6 read from the core reply', () {
+    final i = NetInterface.fromJson({
+      'name': 'wan',
+      'ipv4': ['10.0.0.2/24'],
+      'ipv6': ['fd00::2/64'],
+      'gateway': '0.0.0.0',
+    });
+    expect(i.address, '10.0.0.2');
+    expect(i.netmask, '24');
+    expect(i.via, isNull);
+    expect(i.v6, ['fd00::2']);
+    expect(i.port, 'N/A');
+    expect(i.protocol, 'N/A');
   });
 
   testWidgets('turning off the one Keystone uses warns first', (t) async {

@@ -2,9 +2,9 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_controls.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_settings.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/modules/noobwrt/modem/modem_controls.dart';
+import 'package:keystone/modules/noobwrt/modem/modem_settings.dart';
 
 class _Fake implements ModemControls {
   _Fake({
@@ -72,7 +72,7 @@ class _Fake implements ModemControls {
 Future<void> _pump(WidgetTester t, Widget w) async {
   await t.pumpWidget(
     MaterialApp(
-      theme: KeystoneTheme.buildDarkTheme(),
+      theme: keystoneDark(),
       home: Scaffold(body: SingleChildScrollView(child: w)),
     ),
   );

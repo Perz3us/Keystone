@@ -53,14 +53,14 @@ class KeystoneColors extends ThemeExtension<KeystoneColors> {
   );
 
   static const dark = KeystoneColors(
-    bg: Color(0xFF0A0D12),
-    node: Color(0xFF14191F),
-    sheet: Color(0xFF12161C),
-    tint: Color(0xFF161B22),
-    line: Color(0xFF242930),
-    tx: Color(0xFFECEFF3),
-    tx2: Color(0xFFCED1D6),
-    mu: Color(0xFF9399A2),
+    bg: Color(0xFF0B0E13),
+    node: Color(0xFF161B22),
+    sheet: Color(0xFF1C222B),
+    tint: Color(0xFF1F252E),
+    line: Color(0xFF2D343E),
+    tx: Color(0xFFE6E9EE),
+    tx2: Color(0xFFB6BCC5),
+    mu: Color(0xFF8E95A0),
     ac: Color(0xFF70A6F5),
     acPress: Color(0xFF588CDA),
     acSoft: Color(0xFF16273F),
@@ -150,11 +150,20 @@ abstract final class KeystoneType {
         KeystoneFont.system => s,
       };
 
-  static TextStyle _head(Color c, double size, double tracking) => _family(
+  static TextStyle figures(TextStyle s) => font.value == KeystoneFont.system
+      ? s
+      : GoogleFonts.geistMono(textStyle: s.copyWith(letterSpacing: -0.2));
+
+  static TextStyle _head(
+    Color c,
+    double size,
+    double tracking, [
+    FontWeight w = FontWeight.w600,
+  ]) => _family(
     TextStyle(
       color: c,
       fontSize: size,
-      fontWeight: FontWeight.w600,
+      fontWeight: w,
       height: 1.1,
       letterSpacing: tracking,
     ),
@@ -177,8 +186,8 @@ abstract final class KeystoneType {
     heading: false,
   );
 
-  static TextStyle headline(Color c) => _head(c, 32, -0.9);
-  static TextStyle title(Color c) => _head(c, 28, -0.7);
+  static TextStyle headline(Color c) => _head(c, 32, -0.64, FontWeight.w700);
+  static TextStyle title(Color c) => headline(c);
   static TextStyle sheetTitle(Color c) => _head(c, 20, -0.2);
   static TextStyle body(Color c) => _text(c, 16, FontWeight.w400, 1.45);
   static TextStyle bodyStrong(Color c) => _text(c, 16, FontWeight.w600);

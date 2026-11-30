@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/models/router_lights.dart';
-import 'package:yet_another_luci_app/widgets/keystone/aw1000_drawing.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/screens/router/router_lights.dart';
+import 'package:keystone/widgets/keystone/aw1000_drawing.dart';
 
 class RouterDrawing extends StatelessWidget {
   const RouterDrawing({

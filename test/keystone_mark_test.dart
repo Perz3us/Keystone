@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/widgets/keystone/keystone_mark.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/widgets/keystone/keystone_mark.dart';
 
 Widget _app(Widget child) => MaterialApp(
-  theme: KeystoneTheme.buildLightTheme(),
+  theme: keystoneLight(),
   home: Center(child: child),
 );
 

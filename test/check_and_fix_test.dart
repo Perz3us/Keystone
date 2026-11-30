@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/check_and_fix.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_controls.dart';
+import 'package:keystone/modules/noobwrt/modem/check_and_fix.dart';
+import 'package:keystone/modules/noobwrt/modem/modem_controls.dart';
 
 class _Fake implements ModemControls {
   _Fake({this.power = true, this.throwReconnect = false});

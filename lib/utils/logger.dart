@@ -5,43 +5,31 @@ import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart';
 
 class Logger {
-  static const String _tag = 'Keystone';
-
-  static void debug(String message) {
-    if (kDebugMode) {
-      developer.log(message, name: _tag, level: 300);
-    }
+  static void _log(
+    int level,
+    String message, [
+    Object? error,
+    StackTrace? stack,
+  ]) {
+    if (!kDebugMode) return;
+    developer.log(
+      message,
+      name: 'Keystone',
+      level: level,
+      error: error,
+      stackTrace: stack,
+    );
   }
 
-  static void info(String message) {
-    if (kDebugMode) {
-      developer.log(message, name: _tag, level: 800);
-    }
-  }
+  static void debug(String message) => _log(300, message);
 
-  static void warning(String message) {
-    if (kDebugMode) {
-      developer.log(message, name: _tag, level: 900);
-    }
-  }
+  static void info(String message) => _log(800, message);
 
-  static void error(String message, [Object? error, StackTrace? stackTrace]) {
-    if (kDebugMode) {
-      developer.log(
-        message,
-        name: _tag,
-        level: 1000,
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
-  }
+  static void warning(String message) => _log(900, message);
 
-  static void exception(
-    String context,
-    Object exception,
-    StackTrace stackTrace,
-  ) {
-    error('$context: $exception', exception, stackTrace);
-  }
+  static void error(String message, [Object? error, StackTrace? stackTrace]) =>
+      _log(1000, message, error, stackTrace);
+
+  static void exception(String context, Object error, StackTrace stackTrace) =>
+      _log(1000, '$context: $error', error, stackTrace);
 }

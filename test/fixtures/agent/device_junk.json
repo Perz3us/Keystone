@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "mac": "aa:bb:cc:dd:ee:01",
+    "ipv4": null,
+    "ipv6": "fd00::21",
+    "name": 5,
+    "hostname": "n/a",
+    "online": 0,
+    "conn": "wired",
+    "ssid": null,
+    "iface": 12,
+    "band": "6g",
+    "signal": null,
+    "noise": -91.0,
+    "rx_rate": "866000",
+    "tx_rate": "n/a",
+    "connected": 3600,
+    "bytes": 5,
+    "rates": { "down": "512.25", "up": null },
+    "lease": { "expires": null, "static": "1", "static_name": [] },
+    "paused": null,
+    "banned": 1,
+    "last_seen": 1799999999,
+    "vendor_oui": "zz:yy",
+    "usage": {
+      "period_start": 5,
+      "down": "987654321",
+      "up": null,
+      "days": [
+        { "date": "2026-11-25", "down": "12345678", "up": null },
+        1,
+        null
+      ]
+    }
+  }
+}

@@ -1,0 +1,4 @@
+{
+ "code": 0,
+ "stdout": "E0:D4:64:AA:BB:02  -35 dBm / -112 dBm (SNR 77)  110 ms ago\n\tRX: 1200.9 MBit/s, HE-MCS 11, 80MHz, HE-NSS 2, HE-GI 0, HE-DCM 0   1025426 Pkts.\n\tTX: 600.4 MBit/s, HE-MCS 11, 80MHz, HE-NSS 1, HE-GI 0, HE-DCM 0   1975392 Pkts.\n\texpected throughput: 527.4 MBit/s\n\n2A:95:C4:AA:BB:01  -34 dBm / -112 dBm (SNR 78)  90 ms ago\n\tRX: 1200.9 MBit/s, HE-MCS 11, 80MHz, HE-NSS 2, HE-GI 0, HE-DCM 0    238124 Pkts.\n\tTX: 1080.6 MBit/s, HE-MCS 10, 80MHz, HE-NSS 2, HE-GI 0, HE-DCM 0    461416 Pkts.\n\texpected throughput: 909.0 MBit/s\n\n"
+}

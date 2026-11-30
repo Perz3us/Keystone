@@ -1,0 +1,58 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "p1a2b3c4",
+  "data": {
+    "id": "parental",
+    "configs": {
+      "parental": {
+        "profile_1": {
+          ".type": "profile",
+          ".name": "profile_1",
+          ".index": 0,
+          ".anonymous": false,
+          "name": "Profile 1",
+          "icon": "👦",
+          "color": "#F97316",
+          "is_paused": "0",
+          "is_enabled": "1",
+          "content_filter": "opendns_family",
+          "mac": ["aa:bb:cc:11:22:33"],
+          "schedule_enabled": "0",
+          "daily_time_limit_minutes": "0",
+          "pause_expires_at": "0"
+        },
+        "profile_2": {
+          ".type": "profile",
+          ".name": "profile_2",
+          ".index": 1,
+          ".anonymous": false,
+          "name": "Sam",
+          "icon": "",
+          "color": "#3B82F6",
+          "is_paused": "0",
+          "is_enabled": "1",
+          "content_filter": "none",
+          "mac": ["aa:bb:cc:44:55:66"],
+          "schedule_enabled": "1",
+          "schedule_block_hour": "21",
+          "schedule_block_min": "0",
+          "schedule_resume_hour": "7",
+          "schedule_resume_min": "0",
+          "schedule_days": ["Sun", "Mon", "Tue", "Wed", "Thu"],
+          "daily_time_limit_minutes": "120",
+          "pause_expires_at": "0"
+        }
+      },
+      "firewall": {
+        "lan": {".type": "zone", ".name": "lan", ".index": 0, ".anonymous": false, "name": "lan", "network": ["lan"]},
+        "wan": {".type": "zone", ".name": "wan", ".index": 1, ".anonymous": false, "name": "wan", "network": ["wan", "wan6"]}
+      },
+      "dhcp": {
+        "lan": {".type": "dhcp", ".name": "lan", ".index": 0, ".anonymous": false, "interface": "lan"}
+      }
+    },
+    "status": {}
+  }
+}

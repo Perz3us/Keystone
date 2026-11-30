@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/screens/wifi/wifi_info.dart';
+import 'package:keystone/screens/wifi/wifi_info.dart';
 
 void main() {
   test('QR payload escapes the special characters', () {

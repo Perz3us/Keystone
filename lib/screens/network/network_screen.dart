@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/models/interface.dart';
-import 'package:yet_another_luci_app/modules/dhcp_dns/screens/dhcp_dns_screen.dart';
-import 'package:yet_another_luci_app/screens/home/home_status.dart';
-import 'package:yet_another_luci_app/screens/stats/wan_usage.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/core/model/network.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/core/reviewer.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/dhcp_dns/screens/dhcp_dns_screen.dart';
+import 'package:keystone/screens/home/home_status.dart';
+import 'package:keystone/screens/network/network_writer.dart';
+import 'package:keystone/screens/stats/wan_usage.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 String connectionName(String name, String protocol) {
   final n = name.toLowerCase();
@@ -54,22 +58,29 @@ String protocolWords(String protocol) => switch (protocol.toLowerCase()) {
   final p => p,
 };
 
-List<NetworkInterface> readConnections(Map<String, dynamic>? data) {
-  final dump = data?['interfaceDump'];
-  final devices = data?['networkDevices'];
-  final stats = devices is Map ? devices : const {};
-  final list = <NetworkInterface>[
-    if (dump is Map && dump['interface'] is List)
-      for (final m in (dump['interface'] as List).whereType<Map>())
-        NetworkInterface.fromJson({
-          ...Map<String, dynamic>.from(m),
-          if ((m['stats'] as Map?)?.isNotEmpty != true &&
-              stats[m['l3_device'] ?? m['device']] is Map)
-            'stats': (stats[m['l3_device'] ?? m['device']] as Map)['stats'],
-        }),
-  ]..removeWhere((i) => i.name == 'loopback');
-  int rank(NetworkInterface i) {
-    final n = connectionName(i.name, i.protocol);
+extension Connection on NetInterface {
+  String get label => name ?? 'Unknown';
+  bool get isUp => up ?? false;
+  String get protocol => proto ?? 'N/A';
+  int get upFor => uptime ?? 0;
+  String get port => device ?? 'N/A';
+  String? get address => ipv4.firstOrNull?.split('/').first;
+  String? get netmask {
+    final parts = ipv4.firstOrNull?.split('/');
+    return parts == null || parts.length < 2 ? null : parts[1];
+  }
+
+  String? get via => gateway == '0.0.0.0' ? null : gateway;
+  List<String> get v6 => [for (final a in ipv6) a.split('/').first];
+}
+
+List<NetInterface> readConnections(NetworkData? data) {
+  final list = [
+    for (final i in data?.interfaces ?? const <NetInterface>[])
+      if (i.name != 'loopback') i,
+  ];
+  int rank(NetInterface i) {
+    final n = connectionName(i.label, i.protocol);
     if (n.startsWith('Internet') || n.startsWith('Mobile')) return 0;
     if (n == 'Home network') return 1;
     return 2;
@@ -78,7 +89,7 @@ List<NetworkInterface> readConnections(Map<String, dynamic>? data) {
   return list..sort((a, b) {
     if (a.isUp != b.isUp) return a.isUp ? -1 : 1;
     final r = rank(a).compareTo(rank(b));
-    return r != 0 ? r : a.name.compareTo(b.name);
+    return r != 0 ? r : a.label.compareTo(b.label);
   });
 }
 
@@ -87,18 +98,22 @@ class NetworkScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final app = ref.watch(appStateProvider);
-    final list = readConnections(app.dashboardData);
-    return NetworkView(
-      connections: list,
-      loading: app.isDashboardLoading && list.isEmpty,
-      onRefresh: app.fetchDashboardData,
-      onOpen: (i) => Navigator.of(
-        context,
-      ).push(MaterialPageRoute(builder: (_) => ConnectionScreen(name: i.name))),
-      onAddresses: () => Navigator.of(
-        context,
-      ).push(MaterialPageRoute(builder: (_) => const DhcpDnsScreen())),
+    final id = ref.watch(activeRouterIdProvider);
+    final async = ref.watch(networkProvider(id));
+    final list = readConnections(async.valueOrNull?.data);
+    return VisibleWhile(
+      screen: 'network',
+      child: NetworkView(
+        connections: list,
+        loading: !async.hasValue && !async.hasError,
+        onRefresh: () => ref.read(networkProvider(id).notifier).refresh(),
+        onOpen: (i) => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => ConnectionScreen(name: i.label)),
+        ),
+        onAddresses: () => Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => const DhcpDnsScreen())),
+      ),
     );
   }
 }
@@ -113,8 +128,8 @@ class NetworkView extends StatelessWidget {
     this.loading = false,
   });
 
-  final List<NetworkInterface> connections;
-  final ValueChanged<NetworkInterface> onOpen;
+  final List<NetInterface> connections;
+  final ValueChanged<NetInterface> onOpen;
   final VoidCallback? onAddresses;
   final Future<void> Function()? onRefresh;
   final bool loading;
@@ -139,11 +154,11 @@ class NetworkView extends StatelessWidget {
           for (final i in connections)
             KsRow(
               leading: KsDot(i.isUp ? ks.ok : ks.line),
-              title: connectionName(i.name, i.protocol),
+              title: connectionName(i.label, i.protocol),
               subtitle: i.isUp
                   ? [
-                      if (i.uptime > 0) 'Up ${onlineFor(i.uptime)}',
-                      ?i.ipAddress,
+                      if (i.upFor > 0) 'Up ${onlineFor(i.upFor)}',
+                      ?i.address,
                     ].join(' · ')
                   : 'Off',
               onTap: () => onOpen(i),
@@ -151,6 +166,7 @@ class NetworkView extends StatelessWidget {
         if (onAddresses != null) ...[
           const KsSection('Also here'),
           KsRow(
+            leading: const Icon(LucideIcons.bookOpen),
             title: 'Addresses and DNS',
             subtitle: 'Fixed addresses, and who looks up names',
             onTap: onAddresses,
@@ -171,17 +187,41 @@ class ConnectionScreen extends ConsumerStatefulWidget {
 
 class _ConnectionScreenState extends ConsumerState<ConnectionScreen> {
   bool _busy = false;
+  List<Peer> _peers = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPeers());
+  }
+
+  Future<void> _loadPeers() async {
+    if (!mounted) return;
+    final id = ref.read(activeRouterIdProvider);
+    final i = readConnections(
+      ref.read(networkProvider(id)).valueOrNull?.data,
+    ).where((c) => c.label == widget.name).firstOrNull;
+    final wg =
+        i != null &&
+        (i.protocol.toLowerCase() == 'wireguard' ||
+            i.port.toLowerCase().startsWith('wg'));
+    if (!wg) return;
+    final peers = await NetworkWriter.of(ref).peers(widget.name);
+    if (mounted) setState(() => _peers = peers);
+  }
 
   Future<void> _run(Future<bool> Function() send, String done) async {
-    final app = ref.read(appStateProvider);
+    final id = ref.read(activeRouterIdProvider);
+    final reload = ref.read(networkProvider(id).notifier);
     setState(() => _busy = true);
     var ok = false;
     try {
       ok = await send();
     } catch (_) {}
     if (ok) {
-      app.invalidateInFlightDashboardFetches();
-      await app.fetchDashboardData();
+      try {
+        await reload.refresh();
+      } catch (_) {}
     }
     if (!mounted) return;
     setState(() => _busy = false);
@@ -190,44 +230,34 @@ class _ConnectionScreenState extends ConsumerState<ConnectionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final app = ref.watch(appStateProvider);
+    final id = ref.watch(activeRouterIdProvider);
     final i = readConnections(
-      app.dashboardData,
-    ).where((c) => c.name == widget.name).firstOrNull;
+      ref.watch(networkProvider(id)).valueOrNull?.data,
+    ).where((c) => c.label == widget.name).firstOrNull;
     if (i == null) {
       return const KsPage(
         title: 'Connection',
         children: [KsNote('This connection is gone.')],
       );
     }
-    final routerIp = app.currentRouterIp;
+    final routerIp = ref.watch(shownRouterProvider)?.hostOnly;
     final signsIn =
         routerIp != null &&
         routerIp.isNotEmpty &&
-        (i.ipAddress == routerIp || i.gateway == routerIp);
-    final peers =
-        ((app.dashboardData?['wireguard'] as Map?)?[i.name] as Map?)?['peers']
-            as Map?;
-    return ConnectionView(
-      connection: i,
-      signsInThrough: signsIn,
-      busy: _busy,
-      peers: [
-        for (final p in (peers?.values ?? const []).whereType<Map>())
-          (
-            p['name']?.toString() ??
-                p['public_key']?.toString().substring(0, 8) ??
-                'Peer',
-            p['endpoint']?.toString() ?? 'No address',
-          ),
-      ],
-      onReconnect: () => _run(
-        () => app.restartWiredInterface(i.name, context: context),
-        'Reconnected.',
-      ),
-      onSwitch: (on) => _run(
-        () => app.updateWiredInterfaceStatus(i.name, on, context: context),
-        on ? 'Turned on.' : 'Turned off.',
+        (i.address == routerIp || i.via == routerIp);
+    final writer = NetworkWriter.of(ref);
+    return VisibleWhile(
+      screen: 'network',
+      child: ConnectionView(
+        connection: i,
+        signsInThrough: signsIn,
+        busy: _busy,
+        peers: _peers,
+        onReconnect: () => _run(() => writer.restart(i.label), 'Reconnected.'),
+        onSwitch: (on) => _run(
+          () => writer.setOn(i.label, on),
+          on ? 'Turned on.' : 'Turned off.',
+        ),
       ),
     );
   }
@@ -244,7 +274,7 @@ class ConnectionView extends StatelessWidget {
     this.onSwitch,
   });
 
-  final NetworkInterface connection;
+  final NetInterface connection;
 
   final bool signsInThrough;
   final bool busy;
@@ -256,8 +286,8 @@ class ConnectionView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final i = connection;
-    final rx = (i.stats['rx_bytes'] as num?)?.toInt() ?? 0;
-    final tx = (i.stats['tx_bytes'] as num?)?.toInt() ?? 0;
+    final rx = i.rx ?? 0;
+    final tx = i.tx ?? 0;
     void copy(String v) {
       Clipboard.setData(ClipboardData(text: v));
       ksSay(context, 'Copied $v');
@@ -271,13 +301,13 @@ class ConnectionView extends StatelessWidget {
     );
 
     return KsPage(
-      title: connectionName(i.name, i.protocol),
+      title: connectionName(i.label, i.protocol),
       subtitle: protocolWords(i.protocol),
       children: [
         KsSwitchRow(
           title: i.isUp ? 'On' : 'Off',
-          subtitle: i.isUp && i.uptime > 0
-              ? 'Up for ${onlineFor(i.uptime)}'
+          subtitle: i.isUp && i.upFor > 0
+              ? 'Up for ${onlineFor(i.upFor)}'
               : null,
           value: i.isUp,
           busy: busy,
@@ -288,7 +318,7 @@ class ConnectionView extends StatelessWidget {
                       !await ksConfirm(
                         context,
                         title:
-                            'Turn off ${connectionName(i.name, i.protocol)}?',
+                            'Turn off ${connectionName(i.label, i.protocol)}?',
                         body: signsInThrough
                             ? 'Keystone reaches the router through this '
                                   'connection. Turning it off cuts this app '
@@ -305,6 +335,7 @@ class ConnectionView extends StatelessWidget {
                 },
         ),
         KsRow(
+          leading: const Icon(LucideIcons.refreshCw),
           title: 'Reconnect',
           subtitle: 'Drops and brings it back up, for a stuck connection',
           onTap: busy || onReconnect == null
@@ -324,17 +355,15 @@ class ConnectionView extends StatelessWidget {
                 },
         ),
         const KsSection('Details'),
-        if (i.ipAddress != null)
+        if (i.address != null)
           info(
             'Address',
-            i.netmask == null ? i.ipAddress : '${i.ipAddress} / ${i.netmask}',
+            i.netmask == null ? i.address : '${i.address} / ${i.netmask}',
           ),
-        if (i.gateway != null) info('Gateway', i.gateway),
-        if (i.dnsServers.isNotEmpty)
-          info('Name servers', i.dnsServers.join(', ')),
-        if (i.ipv6Addresses?.isNotEmpty ?? false)
-          info('IPv6', i.ipv6Addresses!.join('\n')),
-        if (i.device.isNotEmpty) info('Port or device', i.device),
+        if (i.via != null) info('Gateway', i.via),
+        if (i.dns.isNotEmpty) info('Name servers', i.dns.join(', ')),
+        if (i.v6.isNotEmpty) info('IPv6', i.v6.join('\n')),
+        if (i.port.isNotEmpty) info('Port or device', i.port),
         if (rx + tx > 0)
           info('Data', '${sizeWords(rx)} down · ${sizeWords(tx)} up'),
         if (peers.isNotEmpty) ...[

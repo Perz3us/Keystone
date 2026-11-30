@@ -2,28 +2,28 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/parental_controls/models/parental_profile.dart';
-import 'package:yet_another_luci_app/modules/parental_controls/screens/parental_controls_screen.dart';
-import 'package:yet_another_luci_app/modules/parental_controls/screens/parental_words.dart';
+import 'package:keystone/modules/parental_controls/parental_models.dart';
+import 'package:keystone/modules/parental_controls/screens/parental_controls_screen.dart';
+import 'package:keystone/modules/parental_controls/screens/parental_words.dart';
 
-ParentalProfile person({
+KidProfile person({
   bool paused = false,
   bool enabled = true,
   DateTime? until,
-  TimeSchedule? schedule,
+  BlockWindow? schedule,
   int? limit,
   List<String> macs = const ['AA:AA:AA:AA:AA:AA'],
-}) => ParentalProfile(
+}) => KidProfile(
   id: 'p1',
   name: 'Sam',
   icon: '',
   color: '#000000',
-  macAddresses: macs,
-  isPaused: paused,
-  isEnabled: enabled,
-  pauseExpiresAt: until,
+  macs: macs,
+  paused: paused,
+  active: enabled,
+  pausedUntil: until,
   schedule: schedule,
-  dailyTimeLimitMinutes: limit,
+  dailyMinutes: limit,
 );
 
 void main() {
@@ -36,29 +36,29 @@ void main() {
     });
 
     test('bedtime days read naturally', () {
-      TimeSchedule s(Set<ScheduleDay> d) => TimeSchedule(
-        activeDays: d,
-        blockHour: 21,
-        blockMinute: 0,
-        resumeHour: 7,
-        resumeMinute: 0,
+      BlockWindow s(Set<Weekday> d) => BlockWindow(
+        days: d,
+        fromHour: 21,
+        fromMinute: 0,
+        toHour: 7,
+        toMinute: 0,
       );
       expect(
-        bedtimeWords(s(ScheduleDay.values.toSet())),
+        bedtimeWords(s(Weekday.values.toSet())),
         '21:00 to 07:00, every day',
       );
       expect(
-        bedtimeWords(s({ScheduleDay.saturday, ScheduleDay.sunday})),
+        bedtimeWords(s({Weekday.saturday, Weekday.sunday})),
         '21:00 to 07:00, weekends',
       );
       expect(
         bedtimeWords(
           s({
-            ScheduleDay.sunday,
-            ScheduleDay.monday,
-            ScheduleDay.tuesday,
-            ScheduleDay.wednesday,
-            ScheduleDay.thursday,
+            Weekday.sunday,
+            Weekday.monday,
+            Weekday.tuesday,
+            Weekday.wednesday,
+            Weekday.thursday,
           }),
         ),
         '21:00 to 07:00, school nights',

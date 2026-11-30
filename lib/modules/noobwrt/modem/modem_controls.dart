@@ -2,7 +2,9 @@
 
 import 'dart:convert';
 
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/core/write/safe_apply.dart';
+import 'package:keystone/core/write/uci.dart';
 
 import '../noob_rpc.dart';
 
@@ -53,7 +55,10 @@ typedef _Active = ({String path, String section, String iface, bool manual});
 
 class FiveGModemControls implements ModemControls {
   FiveGModemControls(
-    this.app, {
+    this.bus, {
+    NoobRunner? write,
+    SafeApply Function()? safe,
+    this.reviewer = false,
     ScriptRun? run,
     Future<List<Map<String, dynamic>>> Function(String config)? sections,
     Future<void> Function(
@@ -62,11 +67,16 @@ class FiveGModemControls implements ModemControls {
       Map<String, String> values,
     )?
     uciSet,
-  }) : _run = run ?? _exec(app),
-       _sections = sections ?? ((c) => noobUciSections(app, c)),
-       _uciSet = uciSet ?? ((c, s, v) => noobUciSet(app, c, s, v));
+  }) : _run = run ?? _exec(bus),
+       _write = write ?? directRun,
+       _safe = safe,
+       _sections = sections ?? ((c) => noobUciSections(bus, c)),
+       _uciSet = uciSet ?? ((c, s, v) => noobUciSet(bus, c, s, v));
 
-  final AppState app;
+  final Ubus bus;
+  final bool reviewer;
+  final NoobRunner _write;
+  final SafeApply Function()? _safe;
   final ScriptRun _run;
   final Future<List<Map<String, dynamic>>> Function(String config) _sections;
   final Future<void> Function(
@@ -82,8 +92,8 @@ class FiveGModemControls implements ModemControls {
   static const _setopt = '${_dir}setopt.sh';
   static const _simslot = '${_dir}simslot.sh';
 
-  static ScriptRun _exec(AppState app) => (script, args) async {
-    final r = await noobCall(app, 'file', 'exec', {
+  static ScriptRun _exec(Ubus bus) => (script, args) async {
+    final r = await noobCall(bus, 'file', 'exec', {
       'command': script,
       'params': args,
     });
@@ -93,6 +103,43 @@ class FiveGModemControls implements ModemControls {
     }
     return out;
   };
+
+  Future<void> _do(Future<void> Function() job) async {
+    if (reviewer) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      return;
+    }
+    await _write(job);
+  }
+
+  Future<void> _stage(
+    List<(String, String, Map<String, String>)> changes,
+  ) async {
+    final safe = _safe;
+    if (safe == null) {
+      for (final (config, section, values) in changes) {
+        await _uciSet(config, section, values);
+      }
+      return;
+    }
+    final uci = Uci(bus);
+    final configs = {for (final c in changes) c.$1}.toList();
+    try {
+      for (final (config, section, values) in changes) {
+        await uci.set(config, section, values);
+      }
+    } catch (_) {
+      for (final c in configs) {
+        await uci.revert(c).then((_) {}, onError: (Object _) {});
+      }
+      rethrow;
+    }
+    await safe().run(
+      configs,
+      mode: ApplyMode.rollback,
+      confirm: ConfirmStyle.auto,
+    );
+  }
 
   Future<T?> _try<T>(Future<T?> Function() f) async {
     try {
@@ -116,13 +163,13 @@ class FiveGModemControls implements ModemControls {
       false;
 
   @override
-  Future<void> restart() => _run(_reboot, ['soft']);
+  Future<void> restart() => _do(() => _run(_reboot, ['soft']));
 
   @override
   Future<bool> canReconnect() async => true;
 
   @override
-  Future<void> reconnect() => _run(_setopt, ['reconnect']);
+  Future<void> reconnect() => _do(() => _run(_setopt, ['reconnect']));
 
   @override
   Future<bool> canPowerCycle() async =>
@@ -133,7 +180,7 @@ class FiveGModemControls implements ModemControls {
       false;
 
   @override
-  Future<void> powerCycle() => _run(_reboot, ['usbpower']);
+  Future<void> powerCycle() => _do(() => _run(_reboot, ['usbpower']));
 
   @override
   Future<(List<NetMode>, String)?> netModes() => _try(() async {
@@ -150,7 +197,8 @@ class FiveGModemControls implements ModemControls {
   });
 
   @override
-  Future<void> setNetMode(String id) => _run(_bands, ['setmode', id]);
+  Future<void> setNetMode(String id) =>
+      _do(() => _run(_bands, ['setmode', id]));
 
   @override
   Future<bool?> speed(SpeedOption o) => _try(() async {
@@ -163,7 +211,7 @@ class FiveGModemControls implements ModemControls {
 
   @override
   Future<void> setSpeed(SpeedOption o, bool on) =>
-      _run(_bands, ['set${o.key}', on ? '1' : '0']);
+      _do(() => _run(_bands, ['set${o.key}', on ? '1' : '0']));
 
   @override
   Future<SimSlots?> sims() => _try(() async {
@@ -177,7 +225,7 @@ class FiveGModemControls implements ModemControls {
   });
 
   @override
-  Future<void> setSim(String id) => _run(_simslot, ['set', id]);
+  Future<void> setSim(String id) => _do(() => _run(_simslot, ['set', id]));
 
   Future<_Active?> _active() => _try(() async {
     final all = await _sections('5gmodem');
@@ -207,15 +255,15 @@ class FiveGModemControls implements ModemControls {
   });
 
   @override
-  Future<void> setApn({required bool manual, String apn = ''}) async {
+  Future<void> setApn({required bool manual, String apn = ''}) => _do(() async {
     final a = await _active();
     if (a == null) throw const NoobRpcError('No active modem');
-    await _uciSet('5gmodem', a.section, {
-      'apn_mode': manual ? 'manual' : 'auto',
-    });
-    await _uciSet('network', a.iface, {'apn': manual ? apn : ''});
+    await _stage([
+      ('5gmodem', a.section, {'apn_mode': manual ? 'manual' : 'auto'}),
+      ('network', a.iface, {'apn': manual ? apn : ''}),
+    ]);
     await _run(_setopt, ['reconnect']);
-  }
+  });
 
   @override
   Future<bool?> roaming() => _try(() async {
@@ -226,9 +274,9 @@ class FiveGModemControls implements ModemControls {
   });
 
   @override
-  Future<void> setRoaming(bool on) async {
+  Future<void> setRoaming(bool on) => _do(() async {
     final a = await _active();
     if (a == null) throw const NoobRpcError('No active modem');
     await _run(_setopt, ['roaming', a.path, on ? '1' : '0']);
-  }
+  });
 }

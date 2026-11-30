@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
 class NoobSection extends StatelessWidget {
   final String title;
@@ -154,11 +154,6 @@ String noobAgo(int unixSeconds) {
   if (d.inDays < 1) return '${d.inHours} h ago';
   if (d.inDays < 7) return '${d.inDays} d ago';
   return '${t.year}-${_two(t.month)}-${_two(t.day)}';
-}
-
-String noobClock(int unixSeconds) {
-  final t = DateTime.fromMillisecondsSinceEpoch(unixSeconds * 1000);
-  return '${t.year}-${_two(t.month)}-${_two(t.day)} ${_two(t.hour)}:${_two(t.minute)}';
 }
 
 String _two(int n) => n.toString().padLeft(2, '0');

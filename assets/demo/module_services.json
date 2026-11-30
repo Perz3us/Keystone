@@ -1,0 +1,133 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "s1a2b3c4",
+  "data": {
+    "id": "services",
+    "configs": {
+      "dhcp": {
+        "cfg01411c": {
+          ".type": "dnsmasq",
+          ".name": "cfg01411c",
+          ".index": 0,
+          ".anonymous": true,
+          "domain": "lan",
+          "rebind_protection": "1",
+          "server": ["127.0.0.1#5053"]
+        },
+        "lan": {
+          ".type": "dhcp",
+          ".name": "lan",
+          ".index": 1,
+          ".anonymous": false,
+          "interface": "lan",
+          "start": "100",
+          "limit": "150",
+          "leasetime": "12h"
+        },
+        "cfg03fe63": {
+          ".type": "host",
+          ".name": "cfg03fe63",
+          ".index": 2,
+          ".anonymous": true,
+          "name": "Home-NAS",
+          "mac": "00:11:22:33:44:55",
+          "ip": "192.168.1.200",
+          "leasetime": "12h"
+        },
+        "cfg04fe63": {
+          ".type": "host",
+          ".name": "cfg04fe63",
+          ".index": 3,
+          ".anonymous": true,
+          "name": "Printer-Office",
+          "mac": "66:77:88:99:AA:BB",
+          "ip": "192.168.1.201",
+          "leasetime": "24h"
+        }
+      },
+      "https-dns-proxy": {
+        "cfg01c2a1": {
+          ".type": "https-dns-proxy",
+          ".name": "cfg01c2a1",
+          ".index": 0,
+          ".anonymous": true,
+          "listen_addr": "127.0.0.1",
+          "listen_port": "5053",
+          "resolver_url": "https://dns.quad9.net/dns-query"
+        }
+      },
+      "system": {
+        "cfg01e48a": {
+          ".type": "system",
+          ".name": "cfg01e48a",
+          ".index": 0,
+          ".anonymous": true,
+          "hostname": "DemoRouter",
+          "timezone": "UTC"
+        }
+      },
+      "ddns": {
+        "global": {
+          ".type": "ddns",
+          ".name": "global",
+          ".index": 0,
+          ".anonymous": false,
+          "is_enabled": "1"
+        },
+        "myddns_ipv4": {
+          ".type": "service",
+          ".name": "myddns_ipv4",
+          ".index": 1,
+          ".anonymous": false,
+          "enabled": "1",
+          "service_name": "cloudflare.com-v4",
+          "lookup_host": "home.example.com",
+          "domain": "home.example.com",
+          "username": "Bearer",
+          "password": "__set__",
+          "interface": "wan",
+          "ip_source": "web",
+          "ip_url": "https://ipv4.icanhazip.com",
+          "use_https": "1",
+          "check_interval": "10",
+          "check_unit": "minutes"
+        },
+        "backup_noip": {
+          ".type": "service",
+          ".name": "backup_noip",
+          ".index": 2,
+          ".anonymous": false,
+          "enabled": "0",
+          "service_name": "no-ip.com",
+          "lookup_host": "myrouter.ddns.net",
+          "domain": "myrouter.ddns.net",
+          "username": "demo",
+          "password": "__set__",
+          "interface": "wan",
+          "ip_source": "web",
+          "use_https": "1",
+          "check_interval": "10",
+          "check_unit": "minutes"
+        }
+      }
+    },
+    "status": {
+      "services": [
+        {"name": "boot", "enabled": true, "running": false},
+        {"name": "network", "enabled": true, "running": true},
+        {"name": "firewall", "enabled": true, "running": true},
+        {"name": "dnsmasq", "enabled": true, "running": true},
+        {"name": "dropbear", "enabled": true, "running": true},
+        {"name": "uhttpd", "enabled": true, "running": true},
+        {"name": "odhcpd", "enabled": true, "running": true},
+        {"name": "cron", "enabled": true, "running": true},
+        {"name": "ddns", "enabled": true, "running": true},
+        {"name": "sqm", "enabled": false, "running": false}
+      ],
+      "cron": "0 4 * * * /sbin/reboot\n*/15 * * * * /usr/bin/ping-check.sh\n",
+      "leases_count": 3
+    }
+  }
+}

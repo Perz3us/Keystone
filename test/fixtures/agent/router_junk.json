@@ -1,0 +1,49 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "board": {
+      "model": "Test Router A1",
+      "name": null,
+      "hostname": 5,
+      "kernel": {}
+    },
+    "release": "n/a",
+    "hostname": 123,
+    "uptime": "86400",
+    "load": ["0.25", 0.5, "n/a"],
+    "cpu_pct": "12.5",
+    "cores": 4,
+    "mem": {
+      "total": "104857600",
+      "used": null,
+      "cached": 0,
+      "available": false
+    },
+    "storage": {
+      "overlay": {
+        "total": 104857600,
+        "used": "n/a",
+        "mount": "/overlay",
+        "fs": "ext4",
+        "label": null
+      },
+      "tmp": "n/a",
+      "external": [
+        {
+          "total": 20971520000,
+          "used": 1048576000,
+          "mount": "/mnt/usb",
+          "fs": "vfat",
+          "label": "USB"
+        },
+        1,
+        null
+      ]
+    },
+    "temps": [{ "name": "cpu", "celsius": "45.5", "source": "quantum" }, 1],
+    "lights": { "on": 1 }
+  }
+}

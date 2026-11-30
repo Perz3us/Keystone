@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/devices_usage/device_usage_client.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
+import 'package:keystone/modules/noobwrt/devices_usage/device_usage_client.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
 
 const info = {
   'version': '0.1.0',

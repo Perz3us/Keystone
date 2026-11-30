@@ -2,377 +2,224 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/l10n/app_localizations.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/models/router_capabilities.dart';
-import 'package:yet_another_luci_app/modules/firewall_security/models/firewall_info.dart';
-import 'package:yet_another_luci_app/modules/firewall_security/utils/firewall_validator.dart';
-import 'package:yet_another_luci_app/utils/self_device_guard.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/firewall_security/firewall_checks.dart';
+import 'package:keystone/modules/firewall_security/firewall_config.dart';
+import 'package:keystone/modules/firewall_security/firewall_writer.dart';
+import 'package:keystone/utils/self_device_guard.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-enum BlockTargetType { externalIp, portOrService, commonApp }
+enum _Kind { address, port, service }
 
-class CommonThreatPreset {
-  final String name;
-  final String port;
-  final String proto;
-
-  const CommonThreatPreset({
-    required this.name,
-    required this.port,
-    required this.proto,
-  });
-}
-
-const List<CommonThreatPreset> commonThreatPresets = [
-  CommonThreatPreset(name: 'Telnet (Insecure Shell)', port: '23', proto: 'tcp'),
-  CommonThreatPreset(name: 'SMB / Windows Sharing', port: '445', proto: 'tcp'),
-  CommonThreatPreset(name: 'NetBIOS', port: '137-139', proto: 'tcp udp'),
-  CommonThreatPreset(name: 'RDP (Remote Desktop)', port: '3389', proto: 'tcp'),
+const _services = [
+  ('Telnet (Insecure Shell)', '23', 'tcp'),
+  ('SMB / Windows Sharing', '445', 'tcp'),
+  ('NetBIOS', '137-139', 'tcp udp'),
+  ('RDP (Remote Desktop)', '3389', 'tcp'),
 ];
 
-class BlockIncomingTrafficDialog extends ConsumerStatefulWidget {
-  const BlockIncomingTrafficDialog({super.key});
+const _protoOptions = [
+  ('tcp', 'TCP'),
+  ('udp', 'UDP'),
+  ('tcp udp', 'TCP and UDP'),
+];
 
-  static Future<bool?> show(BuildContext context) =>
-      ksFormRoute<bool>(context, const BlockIncomingTrafficDialog());
+class IncomingBlockDialog extends ConsumerStatefulWidget {
+  const IncomingBlockDialog({super.key, required this.config});
+
+  final FirewallConfig config;
+
+  static Future<bool?> show(BuildContext context, FirewallConfig config) =>
+      ksFormRoute<bool>(context, IncomingBlockDialog(config: config));
 
   @override
-  ConsumerState<BlockIncomingTrafficDialog> createState() =>
-      _BlockIncomingTrafficDialogState();
+  ConsumerState<IncomingBlockDialog> createState() => _IncomingBlockState();
 }
 
-class _BlockIncomingTrafficDialogState
-    extends ConsumerState<BlockIncomingTrafficDialog> {
-  final _formKey = GlobalKey<FormState>();
-
-  BlockTargetType _targetType = BlockTargetType.externalIp;
-  final _ipController = TextEditingController();
-  final _portController = TextEditingController();
-  String _portProto = 'tcp';
-  CommonThreatPreset _selectedCommonThreat = commonThreatPresets.first;
-
-  IncomingTrafficPreflightResult? _preflightResult;
-  bool _isSubmitting = false;
-  String? _errorMessage;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _evaluatePreflight();
-    });
-  }
+class _IncomingBlockState extends ConsumerState<IncomingBlockDialog>
+    with FirewallFormState<IncomingBlockDialog> {
+  final _form = GlobalKey<FormState>();
+  final _address = TextEditingController();
+  final _port = TextEditingController();
+  _Kind _kind = _Kind.address;
+  String _proto = 'tcp';
+  int _service = 0;
 
   @override
   void dispose() {
-    _ipController.dispose();
-    _portController.dispose();
+    _address.dispose();
+    _port.dispose();
     super.dispose();
   }
 
-  void _onTargetTypeChanged(BlockTargetType newType) {
-    setState(() {
-      _targetType = newType;
-      _errorMessage = null;
-    });
-    _evaluatePreflight();
+  BlockCheck? _check() {
+    switch (_kind) {
+      case _Kind.address:
+        final text = _address.text.trim();
+        if (!isIpOrCidr(text)) return null;
+        return blockPreflight(widget.config, source: text);
+      case _Kind.port:
+        final text = _port.text.trim();
+        if (text.isEmpty || !validPorts(text)) return null;
+        return blockPreflight(widget.config, port: text, proto: _proto);
+      case _Kind.service:
+        final (_, port, proto) = _services[_service];
+        return blockPreflight(widget.config, port: port, proto: proto);
+    }
   }
 
-  void _evaluatePreflight() {
-    final appState = ref.read(appStateProvider);
-    final overview = FirewallOverview.fromUciData(
-      appState.dashboardData?['uciFirewallConfig'],
-      backend: appState.capabilities?.firewallBackend ?? FirewallBackend.fw4,
-      isReviewerMode: appState.reviewerModeEnabled,
+  Future<void> _submit(BlockCheck? check) async {
+    if (!(_form.currentState?.validate() ?? false)) return;
+    final t = firewallText(context);
+    if (!canEdit) {
+      return refuse(
+        t?.readOnly ??
+            'This router account can only view settings, not change them.',
+      );
+    }
+    final zone = check?.zone ?? widget.config.primaryLanZone;
+    if (zone == null) {
+      return refuse(
+        t?.blockUnknown ?? "Couldn't tell which zone to block safely.",
+      );
+    }
+    final values = <String, Object?>{
+      'src': 'wan',
+      'dest': zone,
+      'target': 'DROP',
+      'enabled': '1',
+    };
+    final String label;
+    switch (_kind) {
+      case _Kind.address:
+        final ip = _address.text.trim();
+        final ok = await confirmNotThisPhone(context, ip: ip);
+        if (!ok || !mounted) return;
+        label = ip;
+        values['src_ip'] = ip;
+      case _Kind.port:
+        label = 'Port_${_port.text.trim()}';
+        values['dest_port'] = _port.text.trim();
+        values['proto'] = _proto;
+      case _Kind.service:
+        final (name, port, proto) = _services[_service];
+        label = name;
+        values['dest_port'] = port;
+        values['proto'] = proto;
+    }
+    final name = 'Block_Incoming_$label'.replaceAll(
+      RegExp(r'[^A-Za-z0-9]'),
+      '_',
     );
-
-    String? port;
-    String? proto = 'any';
-    String? ip;
-
-    switch (_targetType) {
-      case BlockTargetType.externalIp:
-        final rawIp = _ipController.text.trim();
-        if (rawIp.isNotEmpty && FirewallValidator.isValidIpOrCidr(rawIp)) {
-          ip = rawIp;
-        }
-        break;
-      case BlockTargetType.portOrService:
-        final rawPort = _portController.text.trim();
-        if (rawPort.isNotEmpty) {
-          port = rawPort;
-          proto = _portProto;
-        }
-        break;
-      case BlockTargetType.commonApp:
-        port = _selectedCommonThreat.port;
-        proto = _selectedCommonThreat.proto;
-        break;
-    }
-
-    final result = FirewallValidator.evaluateIncomingTrafficPreflight(
-      overview: overview,
-      incomingPort: port,
-      proto: proto,
-      srcIp: ip,
+    values['name'] = name;
+    await save(
+      () => writer.addRule(values),
+      done: 'Incoming connection block rule created for "$name".',
+      failed: "Couldn't save the block rule.",
     );
-
-    setState(() {
-      _preflightResult = result;
-    });
-  }
-
-  Future<void> _handleBlock({bool forceExplicit = false}) async {
-    final loc = AppLocalizations.of(context);
-    setState(() => _errorMessage = null);
-
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
-
-    final appState = ref.read(appStateProvider);
-    final canModify = appState.capabilities?.canModifyFirewall ?? true;
-    if (!canModify) {
-      setState(() {
-        _errorMessage =
-            loc?.firewallReadOnlyNotice ??
-            'Read-only access: Changes cannot be applied on this router account.';
-      });
-      return;
-    }
-
-    final overview = FirewallOverview.fromUciData(
-      appState.dashboardData?['uciFirewallConfig'],
-      backend: appState.capabilities?.firewallBackend ?? FirewallBackend.fw4,
-      isReviewerMode: appState.reviewerModeEnabled,
-    );
-
-    final resolvedDest =
-        _preflightResult?.resolvedDestZone ?? overview.primaryLanZoneName;
-
-    if (resolvedDest == null || resolvedDest.isEmpty) {
-      setState(() {
-        _errorMessage =
-            loc?.firewallBlockUnableToDetermineDesc ??
-            'Unable to determine safe destination zone for incoming block rule.';
-      });
-      return;
-    }
-
-    String ruleName;
-    String? srcIp;
-    String? destPort;
-    String proto = 'any';
-
-    switch (_targetType) {
-      case BlockTargetType.externalIp:
-        final targetIp = _ipController.text.trim();
-        if (!FirewallValidator.isValidIpOrCidr(targetIp)) {
-          setState(
-            () => _errorMessage = 'Please enter a valid IP address or CIDR.',
-          );
-          return;
-        }
-
-        final safe = await SelfDeviceGuard.checkSelfActionGuardrail(
-          context,
-          actionName: 'Block Incoming Connection',
-          targetIp: targetIp,
-        );
-        if (!safe || !mounted) return;
-
-        ruleName =
-            'Block_Incoming_${targetIp.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}';
-        srcIp = targetIp;
-        break;
-
-      case BlockTargetType.portOrService:
-        final rawPort = _portController.text.trim();
-        if (rawPort.isEmpty) {
-          setState(() => _errorMessage = 'Please enter a port or port range.');
-          return;
-        }
-        ruleName =
-            'Block_Incoming_Port_${rawPort.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}';
-        destPort = rawPort;
-        proto = _portProto;
-        break;
-
-      case BlockTargetType.commonApp:
-        ruleName =
-            'Block_Incoming_${_selectedCommonThreat.name.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_')}';
-        destPort = _selectedCommonThreat.port;
-        proto = _selectedCommonThreat.proto;
-        break;
-    }
-
-    final candidate = FirewallCustomRule(
-      sectionKey: '',
-      name: ruleName,
-      srcZone: 'wan',
-      destZone: resolvedDest,
-      target: 'DROP',
-      enabled: true,
-      proto: proto,
-      srcIp: srcIp,
-      destPort: destPort,
-    );
-
-    setState(() => _isSubmitting = true);
-    try {
-      final success = await appState.addFirewallCustomRule(candidate);
-      if (!mounted) return;
-
-      if (success) {
-        ksSay(
-          context,
-          'Incoming connection block rule created for "$ruleName".',
-        );
-        Navigator.of(context).pop(true);
-      } else {
-        setState(() {
-          _isSubmitting = false;
-          _errorMessage = 'Failed to create firewall block rule.';
-        });
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isSubmitting = false;
-        _errorMessage = 'Error: $e';
-      });
-    }
   }
 
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    final typed = switch (_targetType) {
-      BlockTargetType.externalIp => _ipController.text.trim().isNotEmpty,
-      BlockTargetType.portOrService => _portController.text.trim().isNotEmpty,
-      BlockTargetType.commonApp => true,
-    };
-    final pre = typed ? _preflightResult : null;
-    final already = pre?.isAlreadyBlocked == true;
-
+    final check = _check();
+    final state = check?.state;
     return KsFormPage(
       title: 'Block something',
       subtitle: 'Stop a connection coming in from the internet',
-      action: already ? 'Add a rule anyway' : 'Block',
-      busy: _isSubmitting,
-      formKey: _formKey,
-      onAction: pre?.isUnableToDetermine == true
-          ? null
-          : () => _handleBlock(forceExplicit: already),
+      action: state == BlockState.blocked ? 'Add a rule anyway' : 'Block',
+      busy: busy,
+      formKey: _form,
+      onAction: state == BlockState.unknown ? null : () => _submit(check),
       children: [
-        KsChips<BlockTargetType>(
+        KsChips<_Kind>(
           options: const [
-            (BlockTargetType.externalIp, 'An address'),
-            (BlockTargetType.portOrService, 'A port'),
-            (BlockTargetType.commonApp, 'A risky service'),
+            (_Kind.address, 'An address'),
+            (_Kind.port, 'A port'),
+            (_Kind.service, 'A risky service'),
           ],
-          selected: _targetType,
-          onSelected: _onTargetTypeChanged,
+          selected: _kind,
+          onSelected: (v) => setState(() => _kind = v),
         ),
-        const SizedBox(height: 16),
-        switch (_targetType) {
-          BlockTargetType.externalIp => KsField(
+        if (_kind == _Kind.address)
+          KsField(
             label: 'Internet address',
-            controller: _ipController,
+            controller: _address,
             hint: '198.51.100.25 or 198.51.100.0/24',
             help: 'One address, or a whole range',
-            keyboardType: TextInputType.text,
-            onChanged: (_) => _evaluatePreflight(),
+            onChanged: (_) => setState(() {}),
             validator: (v) {
-              final t = (v ?? '').trim();
-              if (t.isEmpty) return 'Enter an address.';
-              return FirewallValidator.isValidIpOrCidr(t)
+              final text = (v ?? '').trim();
+              if (text.isEmpty) return 'Enter an address.';
+              return isIpOrCidr(text)
                   ? null
                   : 'Use an address like 198.51.100.25.';
             },
           ),
-          BlockTargetType.portOrService => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              KsField(
-                label: 'Port',
-                controller: _portController,
-                hint: '8080 or 8000-8080',
-                keyboardType: TextInputType.number,
-                onChanged: (_) => _evaluatePreflight(),
-                validator: (v) {
-                  final t = (v ?? '').trim();
-                  if (t.isEmpty) return 'Enter a port.';
-                  return FirewallValidator.parsePortRanges(t).isNotEmpty
-                      ? null
-                      : 'Use a port like 8080.';
-                },
-              ),
-              KsChoice<String>(
-                label: 'Kind of traffic',
-                value: _portProto,
-                options: const [
-                  ('tcp', 'TCP'),
-                  ('udp', 'UDP'),
-                  ('tcp udp', 'TCP and UDP'),
-                ],
-                onChanged: (v) {
-                  setState(() => _portProto = v);
-                  _evaluatePreflight();
-                },
-              ),
-            ],
-          ),
-          BlockTargetType.commonApp => KsChoice<CommonThreatPreset>(
-            label: 'Service',
-            value: _selectedCommonThreat,
-            help: 'Old services that attackers often look for',
-            options: [
-              for (final p in commonThreatPresets)
-                (p, '${p.name} · port ${p.port}'),
-            ],
-            onChanged: (v) {
-              setState(() => _selectedCommonThreat = v);
-              _evaluatePreflight();
+        if (_kind == _Kind.port) ...[
+          KsField(
+            label: 'Port',
+            controller: _port,
+            hint: '8080 or 8000-8080',
+            onChanged: (_) => setState(() {}),
+            validator: (v) {
+              final text = (v ?? '').trim();
+              if (text.isEmpty) return 'Enter a port.';
+              return validPorts(text) ? null : 'Use a port like 8080.';
             },
           ),
-        },
-        if (pre != null) ...[
-          const SizedBox(height: 8),
-          if (already)
-            Row(
+          KsChoice<String>(
+            label: 'Kind of traffic',
+            value: _proto,
+            options: _protoOptions,
+            onChanged: (v) => setState(() => _proto = v),
+          ),
+        ],
+        if (_kind == _Kind.service)
+          KsChoice<int>(
+            label: 'Service',
+            value: _service,
+            help: 'Old services that attackers often look for',
+            options: [
+              for (final (i, (name, port, _)) in _services.indexed)
+                (i, '$name · port $port'),
+            ],
+            onChanged: (v) => setState(() => _service = v),
+          ),
+        if (state == BlockState.blocked)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.only(top: 5),
                   child: KsDot(ks.ok),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Already blocked. The firewall turns this away by '
+                    "Already blocked. The firewall turns this away by "
                     "default, so there's nothing to add.",
-                    style: KeystoneType.body(ks.tx2),
+                    style: KeystoneType.secondary(ks.tx2),
                   ),
                 ),
               ],
-            )
-          else if (pre.isCurrentlyAllowed)
-            KsBanner(
-              'This is let in right now'
-              '${pre.conflictingRuleName == null ? '' : ' by "${pre.conflictingRuleName}"'}. '
-              'Blocking it overrides that.',
-            )
-          else if (pre.isUnableToDetermine)
-            const KsBanner(
-              "Keystone can't tell whether this is let in, so it won't add a "
-              'rule that might clash. Check the firewall rules first.',
-              bad: true,
             ),
-        ],
-        if (_errorMessage != null) KsBanner(_errorMessage!, bad: true),
+          ),
+        if (state == BlockState.allowed)
+          KsBanner(
+            'This is let in right now'
+            '${(check!.by ?? '').isEmpty ? '' : ' by "${check.by}"'}. '
+            'Blocking it overrides that.',
+          ),
+        if (state == BlockState.unknown)
+          const KsBanner(
+            "Keystone can't tell whether this is let in, so it won't add a "
+            'rule that might clash. Check the firewall rules first.',
+            bad: true,
+          ),
+        if (banner != null) KsBanner(banner!, bad: true),
       ],
     );
   }

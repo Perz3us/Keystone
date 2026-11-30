@@ -1,0 +1,8 @@
+{
+ "apk": true,
+ "opkg": false,
+ "firewall4": true,
+ "swconfig": false,
+ "wifi": false,
+ "ipv6": true
+}

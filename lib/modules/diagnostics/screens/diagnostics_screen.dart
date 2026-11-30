@@ -1,29 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/slow/slow_screen.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
+import 'package:keystone/modules/noobwrt/slow/slow_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import '../../network_diagnostic/controllers/network_diagnostic_controller.dart';
-import '../../network_diagnostic/models/diagnostic_status.dart';
-import '../../network_diagnostic/models/network_diagnostic_report.dart';
-import '../controllers/diagnostics_controller.dart';
-import '../controllers/dns_benchmark_controller.dart';
-import '../models/dns_benchmark_models.dart';
-import '../models/ping_result.dart';
-import '../models/traceroute_result.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:keystone/modules/diagnostics/dns_speed.dart';
+import 'package:keystone/modules/diagnostics/troubleshoot_models.dart';
+import 'package:keystone/modules/diagnostics/troubleshoot_provider.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class DiagnosticsScreen extends ConsumerWidget {
   const DiagnosticsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final check = ref.watch(networkDiagnosticControllerProvider);
-    final checker = ref.read(networkDiagnosticControllerProvider.notifier);
-    final d = ref.read(diagnosticsControllerProvider.notifier);
+    final id = ref.watch(activeRouterIdProvider);
+    final check = ref.watch(troubleshootProvider(id));
+    final checker = ref.read(troubleshootProvider(id).notifier);
     void push(Widget w) =>
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => w));
     return KsPage(
@@ -31,50 +28,63 @@ class DiagnosticsScreen extends ConsumerWidget {
       subtitle: 'Find out why the internet is slow or down',
       children: [
         CheckView(
-          running: check.isAnalyzing,
-          progress: check.currentProgress,
-          step: check.currentStepTitle,
+          running: check.running,
+          progress: check.progress,
+          step: check.step,
           report: check.report,
-          error: check.errorMessage,
-          onRun: checker.runDiagnostics,
+          error: check.error,
+          onRun: checker.runCheck,
           onCancel: checker.cancel,
         ),
         const KsSection('Tools'),
         KsRow(
+          leading: const Icon(LucideIcons.gauge),
           title: 'Why is it slow?',
           subtitle: 'Signal, line, Wi-Fi and busy devices in one go',
           onTap: () => push(
             SlowScreen(
-              checks: () => routerSlowChecks(ref.read(appStateProvider)),
+              checks: () => routerSlowChecks(
+                noobBus(ref),
+                ref
+                    .read(devicesProvider(ref.read(activeRouterIdProvider)))
+                    .valueOrNull
+                    ?.data,
+              ),
             ),
           ),
         ),
         KsRow(
+          leading: const Icon(LucideIcons.radar),
           title: 'Ping',
           subtitle: 'See if an address answers, and how fast',
           onTap: () => ksSheet<void>(context, (_) => const _PingSheet()),
         ),
         KsRow(
+          leading: const Icon(LucideIcons.route),
           title: 'Trace the route',
           subtitle: 'Every stop on the way to an address',
           onTap: () => ksSheet<void>(context, (_) => const _TraceSheet()),
         ),
         KsRow(
+          leading: const Icon(LucideIcons.search),
           title: 'Look up a name',
           subtitle: 'What address a website name points to',
           onTap: () => ksSheet<void>(context, (_) => const _LookupSheet()),
         ),
         KsRow(
+          leading: const Icon(LucideIcons.zap),
           title: 'Fastest DNS',
           subtitle: 'Compare name lookup services',
           onTap: () => push(const DnsSpeedScreen()),
         ),
         KsRow(
+          leading: const Icon(LucideIcons.network),
           title: 'Routes and connections',
           subtitle: 'Where traffic goes, and who the router can see',
           onTap: () => push(const NetworkTablesScreen()),
         ),
         KsRow(
+          leading: const Icon(LucideIcons.brushCleaning),
           title: 'Clear the name cache',
           subtitle: 'When a website moved and still opens the old place',
           onTap: () async {
@@ -88,13 +98,13 @@ class DiagnosticsScreen extends ConsumerWidget {
             )) {
               return;
             }
-            final r = await d.flushDns();
+            final r = await checker.clearCache();
             if (context.mounted) {
               ksSay(
                 context,
                 r == null
                     ? "That didn't work."
-                    : r.isSuccess
+                    : r.ok
                     ? 'Cleared.'
                     : "That didn't work: ${r.message}",
               );
@@ -102,19 +112,18 @@ class DiagnosticsScreen extends ConsumerWidget {
           },
         ),
         KsRow(
+          leading: const Icon(LucideIcons.copy),
           title: 'Copy a report',
           subtitle:
               "For whoever helps you. It includes the router's log, so read "
               'it before you send it.',
           onTap: () async {
-            final r = await d.generateReport();
+            final r = await checker.report();
             if (r == null) {
               if (context.mounted) ksSay(context, "Couldn't make a report.");
               return;
             }
-            await Clipboard.setData(
-              ClipboardData(text: r.generateMarkdown(redact: true)),
-            );
+            await Clipboard.setData(ClipboardData(text: r));
             if (context.mounted) ksSay(context, 'Report copied.');
           },
         ),
@@ -123,21 +132,21 @@ class DiagnosticsScreen extends ConsumerWidget {
   }
 }
 
-String statusWord(DiagnosticStatus s) => switch (s) {
-  DiagnosticStatus.healthy => 'Fine',
-  DiagnosticStatus.degraded => 'Slow',
-  DiagnosticStatus.failureConfirmed => 'Broken',
-  DiagnosticStatus.suspected => 'Maybe a problem',
-  DiagnosticStatus.inconclusive => 'Not sure',
-  DiagnosticStatus.notTested => 'Not checked',
-  DiagnosticStatus.unsupported => "Can't check here",
-  DiagnosticStatus.notApplicable => 'Not needed',
+String statusWord(CheckStatus s) => switch (s) {
+  CheckStatus.healthy => 'Fine',
+  CheckStatus.degraded => 'Slow',
+  CheckStatus.failureConfirmed => 'Broken',
+  CheckStatus.suspected => 'Maybe a problem',
+  CheckStatus.inconclusive => 'Not sure',
+  CheckStatus.notTested => 'Not checked',
+  CheckStatus.unsupported => "Can't check here",
+  CheckStatus.notApplicable => 'Not needed',
 };
 
-Color statusColor(KeystoneColors ks, DiagnosticStatus s) => switch (s) {
-  DiagnosticStatus.healthy => ks.ok,
-  DiagnosticStatus.failureConfirmed => ks.bad,
-  DiagnosticStatus.degraded || DiagnosticStatus.suspected => ks.warn,
+Color statusColor(KeystoneColors ks, CheckStatus s) => switch (s) {
+  CheckStatus.healthy => ks.ok,
+  CheckStatus.failureConfirmed => ks.bad,
+  CheckStatus.degraded || CheckStatus.suspected => ks.warn,
   _ => ks.line,
 };
 
@@ -162,14 +171,14 @@ const _plain = <String, (String, String)>{
   'path_mtu_check': ('Packet size', "Big downloads aren't being broken up."),
 };
 
-(String, String) plainCheck(String id, DiagnosticStatus s, String engineLine) {
+(String, String) plainCheck(String id, CheckStatus s, String engineLine) {
   final p = _plain[id];
   if (p == null) return (id, engineLine);
   final line = switch (s) {
-    DiagnosticStatus.healthy => p.$2,
-    DiagnosticStatus.notApplicable when id == 'ipv6_external_reachability' =>
+    CheckStatus.healthy => p.$2,
+    CheckStatus.notApplicable when id == 'ipv6_external_reachability' =>
       "This network doesn't use IPv6.",
-    DiagnosticStatus.suspected when id == 'gateway_reachability' =>
+    CheckStatus.suspected when id == 'gateway_reachability' =>
       "It didn't answer a ping. Many providers block that, so the internet "
           'can still be fine.',
     _ => engineLine,
@@ -192,7 +201,7 @@ class CheckView extends StatelessWidget {
   final bool running;
   final double progress;
   final String? step;
-  final NetworkDiagnosticReport? report;
+  final CheckReport? report;
   final String? error;
   final VoidCallback? onRun;
   final VoidCallback? onCancel;
@@ -248,13 +257,13 @@ class CheckView extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.only(top: 8, right: 10),
-              child: KsDot(statusColor(ks, r.overallStatus), size: 10),
+              child: KsDot(statusColor(ks, r.verdict), size: 10),
             ),
             Expanded(
               child: Text(
-                r.overallStatus == DiagnosticStatus.healthy
+                r.verdict == CheckStatus.healthy
                     ? "Everything's working."
-                    : r.overallSummary,
+                    : r.headline,
                 style: KeystoneType.bodyStrong(ks.tx),
               ),
             ),
@@ -276,7 +285,7 @@ class CheckView extends StatelessWidget {
                 Text(f.title, style: KeystoneType.bodyStrong(ks.tx)),
                 const SizedBox(height: 4),
                 Text(f.description, style: KeystoneType.secondary(ks.tx2)),
-                for (final (i, s) in f.recommendedSteps.indexed)
+                for (final (i, s) in f.steps.indexed)
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
@@ -289,7 +298,7 @@ class CheckView extends StatelessWidget {
           ),
         ],
         const KsSection('What was checked'),
-        for (final t in r.testResults)
+        for (final t in r.checks)
           for (final (title, line) in [
             plainCheck(t.id, t.status, t.explanation),
           ])
@@ -384,14 +393,14 @@ class _ToolSheetState extends State<_ToolSheet> {
 String _ms(double? v) => v == null ? '–' : '${v.round()} ms';
 
 String pingLine(PingResult p) {
-  if (p.packetsReceived == 0) {
-    return p.errorMessage?.isNotEmpty == true
-        ? "${p.target} didn't answer: ${p.errorMessage}"
+  if (p.received == 0) {
+    return p.error?.isNotEmpty == true
+        ? "${p.target} didn't answer: ${p.error}"
         : "${p.target} didn't answer.";
   }
-  return '${p.packetsReceived} of ${p.packetsTransmitted} answered · '
-      '${_ms(p.avgRttMs)} on average'
-      '${p.maxRttMs == null ? '' : ', slowest ${_ms(p.maxRttMs)}'}';
+  return '${p.received} of ${p.sent} answered · '
+      '${_ms(p.avg)} on average'
+      '${p.max == null ? '' : ', slowest ${_ms(p.max)}'}';
 }
 
 class _PingSheet extends ConsumerWidget {
@@ -399,16 +408,15 @@ class _PingSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final s = ref.watch(diagnosticsControllerProvider);
-    final p = s.lastPingResult;
+    final id = ref.watch(activeRouterIdProvider);
+    final s = ref.watch(troubleshootProvider(id));
+    final p = s.ping;
     return _ToolSheet(
       title: 'Ping',
       hint: 'An address or website',
       action: 'Ping',
-      busy: s.isPinging,
-      onRun: (v) => ref
-          .read(diagnosticsControllerProvider.notifier)
-          .ping(v, count: 5, isIpv6: v.contains(':')),
+      busy: s.pinging,
+      onRun: (v) => ref.read(troubleshootProvider(id).notifier).ping(v),
       result: p == null
           ? null
           : Text(pingLine(p), style: KeystoneType.body(context.ks.tx)),
@@ -422,36 +430,35 @@ class _TraceSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ks = context.ks;
-    final s = ref.watch(diagnosticsControllerProvider);
-    final r = s.lastTracerouteResult;
+    final id = ref.watch(activeRouterIdProvider);
+    final s = ref.watch(troubleshootProvider(id));
+    final r = s.trace;
     return _ToolSheet(
       title: 'Trace the route',
       hint: 'An address or website',
       action: 'Trace',
-      busy: s.isTracing,
-      onRun: (v) => ref
-          .read(diagnosticsControllerProvider.notifier)
-          .traceroute(v, isIpv6: v.contains(':')),
+      busy: s.tracing,
+      onRun: (v) => ref.read(troubleshootProvider(id).notifier).trace(v),
       result: r == null
           ? null
           : r.hops.isEmpty
           ? Text(
-              "Couldn't trace it${r.errorMessage == null ? '' : ': ${r.errorMessage}'}",
+              "Couldn't trace it${r.error == null ? '' : ': ${r.error}'}",
               style: KeystoneType.body(ks.mu),
             )
           : Column(children: [for (final h in r.hops) _hop(ks, h)]),
     );
   }
 
-  Widget _hop(KeystoneColors ks, TracerouteHop h) => KsRow(
+  Widget _hop(KeystoneColors ks, TraceHop h) => KsRow(
     leading: SizedBox(
       width: 22,
-      child: Text('${h.hopNumber}', style: KeystoneType.caption(ks.mu)),
+      child: Text('${h.number}', style: KeystoneType.caption(ks.mu)),
     ),
-    title: h.isTimeout ? 'No answer' : h.displayAddress,
+    title: h.timeout ? 'No answer' : h.ip ?? h.host ?? '*',
     subtitle: h.host != null && h.host != h.ip ? h.host : null,
     trailing: Text(
-      h.rttMs.isEmpty ? '' : _ms(h.rttMs.reduce((a, b) => a < b ? a : b)),
+      h.times.isEmpty ? '' : _ms(h.times.reduce((a, b) => a < b ? a : b)),
       style: KeystoneType.caption(ks.mu),
     ),
   );
@@ -463,29 +470,38 @@ class _LookupSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ks = context.ks;
-    final s = ref.watch(diagnosticsControllerProvider);
-    final r = s.lastDnsResult;
+    final id = ref.watch(activeRouterIdProvider);
+    final s = ref.watch(troubleshootProvider(id));
+    final r = s.lookup;
     return _ToolSheet(
       title: 'Look up a name',
       hint: 'A website, like example.com',
       action: 'Look up',
-      busy: s.isLookingUpDns,
-      onRun: (v) =>
-          ref.read(diagnosticsControllerProvider.notifier).dnsLookup(v),
+      busy: s.lookingUp,
+      onRun: (v) => ref.read(troubleshootProvider(id).notifier).lookup(v),
       result: r == null
           ? null
-          : r.allAddresses.isEmpty
+          : r.addresses.isEmpty
           ? Text(
               "${r.query} doesn't point anywhere"
-              "${r.errorMessage == null ? '.' : ': ${r.errorMessage}'}",
+              "${r.error == null ? '.' : ': ${r.error}'}",
               style: KeystoneType.body(ks.mu),
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final a in r.allAddresses) KsRow(title: a, chevron: false),
-                if (r.cnames.isNotEmpty)
-                  KsRow(title: 'Also called', subtitle: r.cnames.join(', ')),
+                for (final a in r.addresses)
+                  KsRow(
+                    leading: const Icon(LucideIcons.mapPin),
+                    title: a,
+                    chevron: false,
+                  ),
+                if (r.aliases.isNotEmpty)
+                  KsRow(
+                    leading: const Icon(LucideIcons.tag),
+                    title: 'Also called',
+                    subtitle: r.aliases.join(', '),
+                  ),
                 if (r.server != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
@@ -506,54 +522,44 @@ class DnsSpeedScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ks = context.ks;
-    final s = ref.watch(dnsBenchmarkControllerProvider);
-    final c = ref.read(dnsBenchmarkControllerProvider.notifier);
-    final results =
-        [
-          ?s.routerResult,
-          ...s.publicResults.where((r) => !r.provider.isRouterDns),
-        ]..sort(
-          (a, b) => (a.medianLatencyMs ?? double.infinity).compareTo(
-            b.medianLatencyMs ?? double.infinity,
-          ),
-        );
+    final id = ref.watch(activeRouterIdProvider);
+    final s = ref.watch(dnsSpeedProvider(id));
+    final c = ref.read(dnsSpeedProvider(id).notifier);
+    final results = [...s.shown]
+      ..sort(
+        (a, b) => (a.median ?? double.infinity).compareTo(
+          b.median ?? double.infinity,
+        ),
+      );
     return KsPage(
       title: 'Fastest DNS',
       subtitle: 'Lower is faster. Your router\'s own service is marked.',
       children: [
-        KsChips<DnsVantagePoint>(
+        KsChips<DnsVantage>(
           options: const [
-            (DnsVantagePoint.clientDevice, 'From this phone'),
-            (DnsVantagePoint.router, 'From the router'),
+            (DnsVantage.phone, 'From this phone'),
+            (DnsVantage.router, 'From the router'),
           ],
-          selected: s.vantagePoint,
-          onSelected: s.isRunning ? (_) {} : c.setVantagePoint,
+          selected: s.vantage,
+          onSelected: s.running ? (_) {} : c.setVantage,
         ),
         const SizedBox(height: 14),
-        s.isRunning
-            ? OutlinedButton(
-                onPressed: c.cancelBenchmark,
-                child: const Text('Stop'),
-              )
+        s.running
+            ? OutlinedButton(onPressed: c.cancel, child: const Text('Stop'))
             : FilledButton(
-                onPressed: () => c.startBenchmark(),
+                onPressed: () => c.start(),
                 child: Text(results.isEmpty ? 'Test' : 'Test again'),
               ),
-        if (s.errorMessage != null) KsNote(s.errorMessage!),
         if (results.isNotEmpty) const KsSection('Results'),
         for (final r in results)
           KsRow(
-            title: r.provider.isRouterDns
-                ? 'Your router · ${r.provider.name}'
-                : r.provider.name,
-            subtitle: r.provider.primaryServer,
-            leading: KsDot(
-              r.provider.id == s.fastestProvider?.provider.id ? ks.ok : ks.line,
-            ),
+            title: r.router ? 'Your router · ${r.name}' : r.name,
+            subtitle: r.server,
+            leading: KsDot(identical(r, s.fastest) ? ks.ok : ks.line),
             trailing: Text(switch (r.status) {
-              DnsBenchmarkStatus.testing => 'Testing…',
-              DnsBenchmarkStatus.untested => '',
-              _ when r.medianLatencyMs != null => _ms(r.medianLatencyMs),
+              DnsStatus.testing => 'Testing…',
+              DnsStatus.untested => '',
+              _ when r.median != null => _ms(r.median),
               _ => 'No answer',
             }, style: KeystoneType.secondary(ks.tx2)),
           ),
@@ -562,76 +568,71 @@ class DnsSpeedScreen extends ConsumerWidget {
   }
 }
 
-class NetworkTablesScreen extends ConsumerStatefulWidget {
+class NetworkTablesScreen extends ConsumerWidget {
   const NetworkTablesScreen({super.key});
 
   @override
-  ConsumerState<NetworkTablesScreen> createState() =>
-      _NetworkTablesScreenState();
-}
-
-class _NetworkTablesScreenState extends ConsumerState<NetworkTablesScreen> {
-  @override
-  void initState() {
-    super.initState();
-    Future.microtask(
-      () =>
-          ref.read(diagnosticsControllerProvider.notifier).loadNetworkTables(),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final ks = context.ks;
-    final s = ref.watch(diagnosticsControllerProvider);
+    final id = ref.watch(activeRouterIdProvider);
+    final tables = ref.watch(tablesProvider(id));
+    final s = tables.valueOrNull ?? const NetTables();
     final ct = s.conntrack;
+    final max = ct?.max;
     return KsPage(
       title: 'Routes and connections',
-      onRefresh: () =>
-          ref.read(diagnosticsControllerProvider.notifier).loadNetworkTables(),
+      onRefresh: () => ref.refresh(tablesProvider(id).future),
       children: [
-        if (s.isLoadingNetworkTables && s.routes.isEmpty)
+        if (tables.isLoading && s.routes.isEmpty)
           const Padding(
             padding: EdgeInsets.all(32),
             child: Center(child: CircularProgressIndicator()),
           ),
-        if (ct != null && ct.max > 0) ...[
+        if (ct != null && max != null && max > 0) ...[
           const KsSection('Connections'),
           Text(
-            '${ct.count} of ${ct.max} the router can keep track of',
+            '${ct.count} of $max the router can keep track of',
             style: KeystoneType.secondary(ks.tx2),
           ),
           const SizedBox(height: 8),
           ClipRRect(
             borderRadius: BorderRadius.circular(3),
             child: LinearProgressIndicator(
-              value: (ct.count / ct.max).clamp(0, 1).toDouble(),
+              value: (ct.count / max).clamp(0, 1).toDouble(),
               minHeight: 6,
               backgroundColor: ks.line,
-              color: ct.utilizationPercent >= 90 ? ks.bad : ks.ac,
+              color: ct.count * 100 / max >= 90 ? ks.bad : ks.ac,
             ),
+          ),
+        ] else if (ct != null) ...[
+          const KsSection('Connections'),
+          Text(
+            '${ct.count} connections right now',
+            style: KeystoneType.secondary(ks.tx2),
           ),
         ],
         if (s.routes.isNotEmpty) const KsSection('Routes'),
         for (final r in s.routes)
           KsRow(
+            leading: Icon(r.isDefault ? LucideIcons.globe : LucideIcons.route),
             title: r.isDefault ? 'Internet' : r.destination,
             subtitle: [
               if (r.gateway != null) 'through ${r.gateway}',
-              if (r.interface != null) 'on ${r.interface}',
+              if (r.iface != null) 'on ${r.iface}',
             ].join(' '),
           ),
-        if (s.neighbors.isNotEmpty) const KsSection('Seen nearby'),
-        for (final n in s.neighbors)
+        if (s.neighbours.isNotEmpty) const KsSection('Seen nearby'),
+        for (final n in s.neighbours)
           KsRow(
+            leading: const Icon(LucideIcons.monitorSmartphone),
             title: n.ip,
-            subtitle: [?n.mac, ?n.interface].join(' · '),
+            subtitle: [?n.mac, ?n.iface].join(' · '),
             trailing: Text(
               n.state.toLowerCase(),
               style: KeystoneType.caption(ks.mu),
             ),
           ),
-        if (!s.isLoadingNetworkTables && s.routes.isEmpty && ct == null)
+        if (!tables.isLoading && s.routes.isEmpty && ct == null)
           const KsNote("The router didn't share its tables."),
       ],
     );

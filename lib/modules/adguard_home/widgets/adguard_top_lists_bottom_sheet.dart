@@ -2,85 +2,102 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import '../models/adguard_models.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/adguard_home/data/agh_models.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class AdGuardTopListsBottomSheet extends StatefulWidget {
-  final AdGuardStats? stats;
-  final int initialTabIndex;
-
   const AdGuardTopListsBottomSheet({
     super.key,
     required this.stats,
-    this.initialTabIndex = 0,
+    this.tab = 0,
   });
 
+  final AghStats stats;
+  final int tab;
+
   static Future<void> show(
-    BuildContext context, {
-    required AdGuardStats? stats,
-    int initialTabIndex = 0,
-  }) {
-    return ksSheet<void>(
-      context,
-      (_) => AdGuardTopListsBottomSheet(
-        stats: stats,
-        initialTabIndex: initialTabIndex,
+    BuildContext context,
+    AghStats stats, {
+    int tab = 0,
+  }) => ksSheet<void>(
+    context,
+    (_) => AdGuardTopListsBottomSheet(stats: stats, tab: tab),
+  );
+
+  @override
+  State<AdGuardTopListsBottomSheet> createState() => _TopListsState();
+}
+
+class _TopListsState extends State<AdGuardTopListsBottomSheet> {
+  final _search = TextEditingController();
+  late int _tab = widget.tab;
+
+  @override
+  void initState() {
+    super.initState();
+    _search.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Widget _row(BuildContext context, AghTop item, int largest) {
+    final ks = context.ks;
+    return InkWell(
+      onTap: () {
+        Clipboard.setData(ClipboardData(text: item.name));
+        ksSay(context, 'Copied ${item.name}.');
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: KeystoneType.body(ks.tx),
+                  ),
+                ),
+                Text('${item.count}', style: KeystoneType.address(ks.mu)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: item.count / largest,
+                minHeight: 4,
+                backgroundColor: ks.line,
+                valueColor: AlwaysStoppedAnimation(_tab == 0 ? ks.bad : ks.ac),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   @override
-  State<AdGuardTopListsBottomSheet> createState() =>
-      _AdGuardTopListsBottomSheetState();
-}
-
-class _AdGuardTopListsBottomSheetState extends State<AdGuardTopListsBottomSheet>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-  final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(
-      length: 3,
-      vsync: this,
-      initialIndex: widget.initialTabIndex.clamp(0, 2),
-    );
-    _searchController.addListener(() {
-      setState(() {
-        _searchQuery = _searchController.text.trim().toLowerCase();
-      });
-    });
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    final lists = [
-      widget.stats?.topBlockedDomains ?? const <AdGuardTopItem>[],
-      widget.stats?.topQueriedDomains ?? const <AdGuardTopItem>[],
-      widget.stats?.topClients ?? const <AdGuardTopItem>[],
+    final stats = widget.stats;
+    final tabs = [stats.topBlocked, stats.topQueried, stats.topClients];
+    final query = _search.text.trim().toLowerCase();
+    final shown = [
+      for (final item in tabs[_tab])
+        if (item.name.toLowerCase().contains(query)) item,
     ];
-    final tab = _tabController.index;
-    final items = lists[tab];
-    final shown = _searchQuery.isEmpty
-        ? items
-        : items
-              .where((e) => e.identifier.toLowerCase().contains(_searchQuery))
-              .toList();
-    final most = items.fold<int>(1, (m, e) => e.count > m ? e.count : m);
-    final bar = tab == 0 ? ks.bad : ks.ac;
-
+    final largest = tabs[_tab].fold(1, (m, t) => t.count > m ? t.count : m);
     return SizedBox(
       key: const Key('agh_top_lists_bottom_sheet'),
       height: MediaQuery.of(context).size.height * 0.75,
@@ -98,34 +115,34 @@ class _AdGuardTopListsBottomSheetState extends State<AdGuardTopListsBottomSheet>
               IconButton(
                 key: const Key('agh_top_lists_sheet_close_button'),
                 tooltip: 'Close',
-                icon: Icon(Icons.close_rounded, color: ks.mu),
+                icon: Icon(LucideIcons.x, color: ks.mu),
                 onPressed: () => Navigator.of(context).pop(),
               ),
             ],
           ),
           KsChips<int>(
             options: [
-              (0, 'Blocked · ${lists[0].length}'),
-              (1, 'Looked up · ${lists[1].length}'),
-              (2, 'Devices · ${lists[2].length}'),
+              (0, 'Blocked · ${tabs[0].length}'),
+              (1, 'Looked up · ${tabs[1].length}'),
+              (2, 'Devices · ${tabs[2].length}'),
             ],
-            selected: tab,
-            onSelected: (i) => setState(() => _tabController.index = i),
+            selected: _tab,
+            onSelected: (tab) => setState(() => _tab = tab),
           ),
           const SizedBox(height: 8),
           TextField(
             key: const Key('agh_top_lists_sheet_search_field'),
-            controller: _searchController,
+            controller: _search,
             style: KeystoneType.body(ks.tx),
             decoration: ksInput(context, hint: 'Find a site or device')
                 .copyWith(
-                  prefixIcon: Icon(Icons.search_rounded, color: ks.mu),
-                  suffixIcon: _searchQuery.isEmpty
+                  prefixIcon: Icon(LucideIcons.search, color: ks.mu),
+                  suffixIcon: _search.text.isEmpty
                       ? null
                       : IconButton(
                           tooltip: 'Clear',
-                          icon: Icon(Icons.clear_rounded, color: ks.mu),
-                          onPressed: _searchController.clear,
+                          icon: Icon(LucideIcons.x, color: ks.mu),
+                          onPressed: _search.clear,
                         ),
                 ),
           ),
@@ -134,57 +151,14 @@ class _AdGuardTopListsBottomSheetState extends State<AdGuardTopListsBottomSheet>
             child: shown.isEmpty
                 ? Center(
                     child: Text(
-                      _searchQuery.isEmpty
-                          ? 'Nothing yet.'
-                          : 'Nothing matches.',
+                      query.isEmpty ? 'Nothing yet.' : 'Nothing matches.',
                       style: KeystoneType.body(ks.mu),
                     ),
                   )
-                : ListView.builder(
-                    itemCount: shown.length,
-                    itemBuilder: (context, i) {
-                      final e = shown[i];
-                      return InkWell(
-                        onTap: () {
-                          Clipboard.setData(ClipboardData(text: e.identifier));
-                          ksSay(context, 'Copied ${e.identifier}.');
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      e.identifier,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: KeystoneType.body(ks.tx),
-                                    ),
-                                  ),
-                                  Text(
-                                    '${e.count}',
-                                    style: KeystoneType.address(ks.mu),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(2),
-                                child: LinearProgressIndicator(
-                                  value: (e.count / most).clamp(0.0, 1.0),
-                                  minHeight: 4,
-                                  backgroundColor: ks.line,
-                                  valueColor: AlwaysStoppedAnimation(bar),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
+                : ListView(
+                    children: [
+                      for (final item in shown) _row(context, item, largest),
+                    ],
                   ),
           ),
         ],

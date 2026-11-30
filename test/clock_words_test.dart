@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alerts_screen.dart';
+import 'package:keystone/modules/noobwrt/alerts/alerts_screen.dart';
 
 void main() {
   final now = DateTime(2026, 11, 26, 9);

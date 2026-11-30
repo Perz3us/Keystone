@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "d1a9c002",
+  "data": {
+    "output": "PING fd00::1 (fd00::1): 56 data bytes\n64 bytes from fd00::1: seq=0 ttl=63 time=14.2 ms\n64 bytes from fd00::1: seq=1 ttl=63 time=14.9 ms\n\n--- fd00::1 ping statistics ---\n2 packets transmitted, 2 packets received, 0% packet loss\nround-trip min/avg/max = 14.2/14.5/14.9 ms\n",
+    "code": 0
+  }
+}

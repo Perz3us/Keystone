@@ -5,13 +5,14 @@ import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
+import 'package:keystone/core/net/tls.dart';
+import 'package:keystone/core/routers/router_store.dart';
+import 'package:keystone/core/routers/secure_kv.dart';
 
-import '../models/router.dart';
 import '../modules/noobwrt/alerts/alert_notify_plan.dart';
 import '../modules/noobwrt/alerts/alerts_client.dart';
 import '../modules/noobwrt/modem/signal_overview.dart';
 import '../screens/home/home_data.dart';
-import '../services/secure_storage_service.dart';
 import '../utils/logger.dart';
 import 'alerts_feed.dart';
 import 'alerts_store.dart';
@@ -37,10 +38,10 @@ class CheckDeps {
   });
 
   final Future<bool> Function() onWifi;
-  final Future<List<Router>> Function() routers;
+  final Future<List<RouterTarget>> Function() routers;
 
   final Future<String?> Function(String routerId) readKey;
-  final Future<FeedPost> Function(Router r) post;
+  final Future<FeedPost> Function(RouterTarget r) post;
   final AlertsStore store;
   final Future<bool> Function() phoneMuted;
   final Future<void> Function(NotifyPlan plan, String routerName) notify;
@@ -71,16 +72,16 @@ Future<CheckResult> runBackgroundCheck(CheckDeps d) async {
   return result;
 }
 
-String routerLabel(Router r) =>
+String routerLabel(RouterTarget r) =>
     [
       r.name,
-      r.lastKnownHostname,
+      r.hostname,
     ].whereType<String>().where((s) => s.trim().isNotEmpty).firstOrNull ??
     'Router';
 
 Future<FeedReply> _collect(
   CheckDeps d,
-  Router r,
+  RouterTarget r,
   String key,
   FeedPost post,
 ) async {
@@ -122,15 +123,16 @@ Future<FeedReply> _collect(
   return reply!;
 }
 
-WidgetSnapshot _snapshot(Router r, FeedReply f, DateTime now) => WidgetSnapshot(
-  routerName: routerLabel(r),
-  online: f.online,
-  bars: f.rsrp == null ? null : signalBars(f.rsrp!),
-  dataLine: f.plan == null ? null : dataLines(f.plan!, now).first,
-  data: dataWidgetLines(f.plan, now),
-  signal: signalLine(bands: f.bands, rsrp: f.rsrp, sinr: f.sinr),
-  at: now,
-);
+WidgetSnapshot _snapshot(RouterTarget r, FeedReply f, DateTime now) =>
+    WidgetSnapshot(
+      routerName: routerLabel(r),
+      online: f.online,
+      bars: f.rsrp == null ? null : signalBars(f.rsrp!),
+      dataLine: f.plan == null ? null : dataLines(f.plan!, now).first,
+      data: dataWidgetLines(f.plan, now),
+      signal: signalLine(bands: f.bands, rsrp: f.rsrp, sinr: f.sinr),
+      at: now,
+    );
 
 bool hasWifi(Iterable<String> interfaces) =>
     interfaces.any((n) => n.startsWith('wlan') || n.startsWith('eth'));
@@ -144,13 +146,19 @@ void backgroundMain() {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.reload();
-      final secure = SecureStorageService();
+      final secure = SecureKeyValueStore();
       final store = AlertsStore(prefs);
       await runBackgroundCheck(
         CheckDeps(
           onWifi: _onWifi,
-          routers: secure.getRouters,
-          readKey: (id) => secure.readValue(alertsKeyName(id)),
+          routers: RouterStore(secure, PinStore(secure)).list,
+          readKey: (id) async {
+            try {
+              return await secure.read(alertsKeyName(id));
+            } catch (_) {
+              return null;
+            }
+          },
           post: (r) async => httpFeed(r),
           store: store,
           phoneMuted: () async => store.muted,

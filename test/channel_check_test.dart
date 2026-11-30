@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/screens/wifi/channel_check.dart';
-import 'package:yet_another_luci_app/screens/wifi/channel_check_screen.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/screens/wifi/channel_check.dart';
+import 'package:keystone/screens/wifi/channel_check_screen.dart';
 
 Map<String, dynamic> net(int ch, [int dbm = -60]) => {
   'ssid': 'n$ch',

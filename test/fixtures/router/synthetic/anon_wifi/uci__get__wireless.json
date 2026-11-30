@@ -1,0 +1,21 @@
+{
+ "values": {
+  "cfg1": {
+   ".type": "wifi-device",
+   ".name": "cfg1",
+   ".index": 0,
+   ".anonymous": false
+  },
+  "cfgA": {
+   ".type": "wifi-iface",
+   ".name": "cfgA",
+   ".index": 1,
+   ".anonymous": true,
+   "device": "cfg1",
+   "ssid": "Anon",
+   "encryption": "psk2",
+   "key": "secret-1",
+   "network": "lan guest"
+  }
+ }
+}

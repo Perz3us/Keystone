@@ -6,10 +6,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/helper_installer.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/modules/noobwrt/history/helper_installer.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
-class _App extends Fake implements AppState {}
+class _App extends Fake implements Ubus {}
 
 class _LiveIo implements RouterIo {
   _LiveIo(this.host);

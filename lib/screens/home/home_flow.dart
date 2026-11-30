@@ -4,13 +4,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/models/client.dart';
-import 'package:yet_another_luci_app/models/router_lights.dart';
-import 'package:yet_another_luci_app/screens/devices/device_info.dart';
-import 'package:yet_another_luci_app/screens/home/home_prefs.dart';
-import 'package:yet_another_luci_app/screens/home/home_signal.dart';
-import 'package:yet_another_luci_app/widgets/keystone/router_drawing.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/screens/router/router_lights.dart';
+import 'package:keystone/screens/home/home_prefs.dart';
+import 'package:keystone/screens/home/home_signal.dart';
+import 'package:keystone/widgets/keystone/router_drawing.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class FlowDevice {
   const FlowDevice({
@@ -61,28 +60,6 @@ class FlowMotion {
   }
 }
 
-List<Client> pickFlowDevices(List<Client> online, HomePrefs p) {
-  final busiest = [...online]
-    ..sort((a, b) {
-      final c = deviceMbps(b).compareTo(deviceMbps(a));
-      return c != 0 ? c : a.displayName.compareTo(b.displayName);
-    });
-  final out = <Client>[];
-  if (p.pick == HomePick.pinned) {
-    for (final mac in p.pinned) {
-      final c = online
-          .where((c) => c.macAddress.toLowerCase() == mac)
-          .firstOrNull;
-      if (c != null) out.add(c);
-    }
-  }
-  for (final c in busiest) {
-    if (out.length >= p.deviceCount) break;
-    if (!out.contains(c)) out.add(c);
-  }
-  return out.take(p.deviceCount).toList();
-}
-
 class HomeFlow extends StatefulWidget {
   const HomeFlow({
     super.key,
@@ -97,7 +74,7 @@ class HomeFlow extends StatefulWidget {
     this.problem,
     this.unknown = false,
     this.unreachable = false,
-    this.internetIcon = Icons.public_rounded,
+    this.internetIcon = LucideIcons.globe,
     this.onInternet,
     this.onRouter,
     this.onMore,
@@ -292,7 +269,7 @@ class _HomeFlowState extends State<HomeFlow>
               ),
               if (widget.beside != null && !widget.unreachable)
                 Positioned(
-                  left: cx + _router * .36 + 12,
+                  left: cx + _router * .36 + 20,
                   right: 0,
                   top: routerTop,
                   child: Align(

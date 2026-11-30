@@ -1,219 +1,95 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import '../controllers/adguard_controller.dart';
-import '../models/adguard_models.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/adguard_home/agh_providers.dart';
+import 'package:keystone/modules/adguard_home/data/router_dns.dart';
+import 'package:keystone/modules/adguard_home/data/router_side.dart';
+import 'package:keystone/modules/adguard_home/widgets/configure_router_dns_dialog.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-class RevertRouterDnsDialog extends StatefulWidget {
-  final AdGuardController controller;
-  final String routerId;
-  final AdGuardDnsRevertPreflightResult? initialPreflight;
+class RevertRouterDnsDialog extends ConsumerStatefulWidget {
+  const RevertRouterDnsDialog({super.key});
 
-  const RevertRouterDnsDialog({
-    super.key,
-    required this.controller,
-    required this.routerId,
-    this.initialPreflight,
-  });
-
-  static Future<bool?> show(
-    BuildContext context, {
-    required AdGuardController controller,
-    required String routerId,
-    AdGuardDnsRevertPreflightResult? initialPreflight,
-  }) {
-    return ksSheet<bool>(
-      context,
-      (_) => RevertRouterDnsDialog(
-        controller: controller,
-        routerId: routerId,
-        initialPreflight: initialPreflight,
-      ),
-    );
-  }
+  static Future<bool?> show(BuildContext context) =>
+      ksSheet<bool>(context, (_) => const RevertRouterDnsDialog());
 
   @override
-  State<RevertRouterDnsDialog> createState() => _RevertRouterDnsDialogState();
+  ConsumerState<RevertRouterDnsDialog> createState() => _RevertState();
 }
 
-class _RevertRouterDnsDialogState extends State<RevertRouterDnsDialog> {
-  bool _isLoadingPreflight = true;
-  AdGuardDnsRevertPreflightResult? _preflight;
-  bool _isApplying = false;
-  String _currentStep = '';
-  AdGuardDnsConfigResult? _result;
+class _RevertState extends ConsumerState<RevertRouterDnsDialog> {
+  RevertPreflight? _plan;
+  DnsResult? _result;
+  bool _checking = true;
+  bool _applying = false;
+
+  AghActionsNotifier get _actions =>
+      ref.read(aghActionsProvider(ref.read(activeRouterIdProvider)).notifier);
 
   @override
   void initState() {
     super.initState();
-    if (widget.initialPreflight != null) {
-      _preflight = widget.initialPreflight;
-      _isLoadingPreflight = false;
-    } else {
-      _loadPreflight();
-    }
+    _check();
   }
 
-  Future<void> _loadPreflight() async {
+  Future<void> _check() async {
     setState(() {
-      _isLoadingPreflight = true;
+      _checking = true;
       _result = null;
     });
+    RevertPreflight? plan;
     try {
-      final res = await widget.controller.preflightRevertRouterDns();
-      if (mounted) {
-        setState(() {
-          _preflight = res;
-          _isLoadingPreflight = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoadingPreflight = false;
-        });
-      }
+      plan = await _actions.revertPreflight();
+    } catch (_) {
+      plan = null;
     }
-  }
-
-  Future<void> _applyRevert() async {
-    if (_preflight == null ||
-        !_preflight!.canProceed ||
-        _preflight!.targetRule == null) {
-      return;
-    }
-
-    setState(() {
-      _isApplying = true;
-      _currentStep = 'Changing the router…';
-    });
-
-    final res = await widget.controller.revertRouterDns(
-      targetForwarder: _preflight!.targetRule!,
-    );
-
     if (mounted) {
       setState(() {
-        _isApplying = false;
-        _result = res;
+        _plan = plan;
+        _checking = false;
       });
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final ks = context.ks;
-    return ConstrainedBox(
-      key: const Key('agh_revert_dns_dialog'),
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.85,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Stop sending lookups to AdGuard Home',
-              style: KeystoneType.sheetTitle(ks.tx),
-            ),
-            const SizedBox(height: 8),
-            ..._content(),
-            const SizedBox(height: 20),
-            ..._actions(),
-          ],
-        ),
-      ),
-    );
+  Future<void> _apply() async {
+    setState(() => _applying = true);
+    final result = await _actions.revertDns(_plan!.matched.first);
+    if (mounted) {
+      setState(() {
+        _applying = false;
+        _result = result;
+      });
+    }
   }
 
-  Widget _working(String text) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 16),
-    child: Column(
-      children: [
-        const LinearProgressIndicator(),
-        const SizedBox(height: 12),
-        Text(text, style: KeystoneType.body(context.ks.tx2)),
-      ],
-    ),
-  );
-
-  List<Widget> _content() {
-    final ks = context.ks;
-    if (_isLoadingPreflight) return [_working('Checking the router…')];
-    if (_isApplying) return [_working(_currentStep)];
-    final r = _result;
-    if (r != null) {
-      final title = switch (r.status) {
-        AdGuardDnsConfigStatus.success =>
-          'Done. The router no longer sends lookups to AdGuard Home.',
-        AdGuardDnsConfigStatus.rolledBack =>
-          'The router stopped answering, so it put the old settings back.',
-        AdGuardDnsConfigStatus.ambiguous =>
-          'Keystone can\'t tell if it worked. Check the router.',
-        AdGuardDnsConfigStatus.failed =>
-          r.message.isNotEmpty ? r.message : 'The router didn\'t change.',
-      };
-      return [
-        Row(
-          children: [
-            KsDot(r.isSuccess ? ks.ok : ks.warn, size: 10),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                title,
-                key: const Key('agh_revert_dns_result_title'),
-                style: KeystoneType.bodyStrong(ks.tx),
-              ),
-            ),
-          ],
+  List<Widget> _blocked(BuildContext context, RevertPreflight plan) {
+    final (message, key) = plan.state == RevertState.missing
+        ? (
+            "The router isn't sending lookups to this AdGuard Home.",
+            'agh_revert_dns_missing_error',
+          )
+        : (
+            'The router has more than one rule for AdGuard Home. Check it in LuCI.',
+            'agh_revert_dns_ambiguous_error',
+          );
+    return [
+      KsBanner(message, bad: true, key: Key(key)),
+      if (plan.current.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            'Lookups go to ${plan.current.join(', ')}',
+            style: KeystoneType.secondary(context.ks.mu),
+          ),
         ),
-        if (r.isSuccess && r.appliedServers.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              'Lookups now go to ${r.appliedServers.join(', ')}',
-              style: KeystoneType.secondary(ks.mu),
-            ),
-          ),
-      ];
-    }
-    final p = _preflight;
-    if (p == null) {
-      return [
-        const KsBanner('Keystone couldn\'t check the router.', bad: true),
-      ];
-    }
-    if (!p.canProceed) {
-      final (msg, key) = p.isMissing
-          ? (
-              'The router isn\'t sending lookups to this AdGuard Home.',
-              'agh_revert_dns_missing_error',
-            )
-          : p.isAmbiguous
-          ? (
-              'The router has more than one rule for AdGuard Home. Check it '
-                  'in LuCI.',
-              'agh_revert_dns_ambiguous_error',
-            )
-          : (
-              p.failureReason ?? 'This can\'t be undone from here.',
-              'agh_revert_dns_generic_error',
-            );
-      return [
-        KsBanner(msg, bad: true, key: Key(key)),
-        if (p.currentServers.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              'Lookups go to ${p.currentServers.join(', ')}',
-              style: KeystoneType.secondary(ks.mu),
-            ),
-          ),
-      ];
-    }
+    ];
+  }
+
+  List<Widget> _summary(BuildContext context, RevertPreflight plan) {
+    final ks = context.ks;
     return [
       Text(
         'The router goes back to its own DNS, so ads are no longer blocked '
@@ -223,20 +99,20 @@ class _RevertRouterDnsDialogState extends State<RevertRouterDnsDialog> {
       const SizedBox(height: 12),
       Text('Taken off', style: KeystoneType.secondary(ks.mu)),
       Text(
-        p.targetRule ?? '',
+        plan.matched.first,
         key: const Key('agh_revert_dns_target_text'),
         style: KeystoneType.address(ks.tx),
       ),
       const SizedBox(height: 8),
       Text('Lookups go to', style: KeystoneType.secondary(ks.mu)),
       Text(
-        p.remainingServers.isNotEmpty
-            ? p.remainingServers.join(', ')
-            : 'The router\'s internet provider',
+        plan.remaining.isEmpty
+            ? "The router's internet provider"
+            : plan.remaining.join(', '),
         key: const Key('agh_revert_dns_remaining_text'),
         style: KeystoneType.address(ks.tx),
       ),
-      if (p.remainingServers.isEmpty)
+      if (plan.remaining.isEmpty)
         const KsBanner(
           'No other DNS servers are set, so the router uses the ones its '
           'internet provider gives it.',
@@ -245,48 +121,87 @@ class _RevertRouterDnsDialogState extends State<RevertRouterDnsDialog> {
     ];
   }
 
-  List<Widget> _actions() {
+  @override
+  Widget build(BuildContext context) {
     final ks = context.ks;
-    if (_isApplying) return const [];
-    if (_result != null) {
-      return [
+    final plan = _plan;
+    final result = _result;
+    final done = result?.outcome == DnsOutcome.success;
+    final List<Widget> body;
+    if (_checking) {
+      body = const [DnsWorking('Checking the router…')];
+    } else if (_applying) {
+      body = const [DnsWorking('Changing the router…')];
+    } else if (result != null) {
+      body = [
+        DnsOutcomeRow(
+          titleKey: const Key('agh_revert_dns_result_title'),
+          result: result,
+          title: outcomeTitle(
+            result,
+            'Done. The router no longer sends lookups to AdGuard Home.',
+            "The router didn't change.",
+          ),
+          servers: done && result.servers.isNotEmpty
+              ? 'Lookups now go to ${result.servers.join(', ')}'
+              : null,
+        ),
+      ];
+    } else if (plan == null) {
+      body = const [KsBanner("Keystone couldn't check the router.", bad: true)];
+    } else if (!plan.canProceed) {
+      body = _blocked(context, plan);
+    } else {
+      body = _summary(context, plan);
+    }
+    final List<Widget> actions;
+    if (_applying) {
+      actions = const [];
+    } else if (result != null) {
+      actions = [
         FilledButton(
           key: const Key('agh_revert_dns_done_btn'),
-          onPressed: () => Navigator.of(context).pop(_result!.isSuccess),
+          onPressed: () => Navigator.of(context).pop(done),
           child: const Text('Done'),
         ),
-        if (!_result!.isSuccess)
+        if (!done)
           TextButton(
             key: const Key('agh_revert_dns_retry_btn'),
-            onPressed: _loadPreflight,
+            onPressed: _check,
             child: const Text('Try again'),
           ),
       ];
-    }
-    if (_preflight != null && !_preflight!.canProceed) {
-      return [
+    } else if (plan != null && !plan.canProceed) {
+      actions = [
         FilledButton(
           key: const Key('agh_cancel_revert_dns_btn'),
           onPressed: () => Navigator.of(context).pop(false),
           child: const Text('Close'),
         ),
       ];
-    }
-    return [
-      FilledButton(
-        key: const Key('agh_confirm_revert_dns_btn'),
-        style: FilledButton.styleFrom(
-          backgroundColor: ks.bad,
-          foregroundColor: ks.bg,
+    } else {
+      actions = [
+        FilledButton(
+          key: const Key('agh_confirm_revert_dns_btn'),
+          style: FilledButton.styleFrom(
+            backgroundColor: ks.bad,
+            foregroundColor: ks.bg,
+          ),
+          onPressed: plan?.canProceed == true ? _apply : null,
+          child: const Text('Stop sending lookups'),
         ),
-        onPressed: _preflight?.canProceed == true ? _applyRevert : null,
-        child: const Text('Stop sending lookups'),
-      ),
-      TextButton(
-        key: const Key('agh_cancel_revert_dns_btn'),
-        onPressed: () => Navigator.of(context).pop(false),
-        child: const Text('Cancel'),
-      ),
-    ];
+        TextButton(
+          key: const Key('agh_cancel_revert_dns_btn'),
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+      ];
+    }
+    return DnsSheet(
+      key: const Key('agh_revert_dns_dialog'),
+      title: 'Stop sending lookups to AdGuard Home',
+      body: body,
+      actions: actions,
+    );
   }
 }

@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+
+typedef NewCommand = ({String name, String command});
 
 class SaveCommandDialog extends StatefulWidget {
-  final String initialCommand;
-
   const SaveCommandDialog({super.key, required this.initialCommand});
 
-  static Future<Map<String, String>?> show(
+  final String initialCommand;
+
+  static Future<NewCommand?> show(
     BuildContext context, {
     required String initialCommand,
-  }) => ksSheet<Map<String, String>>(
+  }) => ksSheet<NewCommand>(
     context,
     (_) => SaveCommandDialog(initialCommand: initialCommand),
   );
@@ -22,20 +24,28 @@ class SaveCommandDialog extends StatefulWidget {
 }
 
 class _SaveCommandDialogState extends State<SaveCommandDialog> {
-  final _name = TextEditingController();
-  late final _cmd = TextEditingController(text: widget.initialCommand);
+  late final _fields = (
+    name: TextEditingController(),
+    command: TextEditingController(text: widget.initialCommand),
+  );
 
   @override
   void dispose() {
-    _name.dispose();
-    _cmd.dispose();
+    _fields.name.dispose();
+    _fields.command.dispose();
     super.dispose();
+  }
+
+  NewCommand? get _filled {
+    final name = _fields.name.text.trim();
+    final command = _fields.command.text.trim();
+    if (name.isEmpty || command.isEmpty) return null;
+    return (name: name, command: command);
   }
 
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    final ok = _name.text.trim().isNotEmpty && _cmd.text.trim().isNotEmpty;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -44,25 +54,27 @@ class _SaveCommandDialogState extends State<SaveCommandDialog> {
         const SizedBox(height: 12),
         KsField(
           label: 'Name',
-          controller: _name,
           hint: 'For example Check uptime',
-          onChanged: (_) => setState(() {}),
+          controller: _fields.name,
         ),
         KsField(
           label: 'Command',
-          controller: _cmd,
           hint: 'uptime',
-          maxLines: 3,
           help: "Don't save passwords in a command.",
-          onChanged: (_) => setState(() {}),
+          maxLines: 3,
+          controller: _fields.command,
         ),
-        FilledButton(
-          onPressed: ok
-              ? () => Navigator.of(
-                  context,
-                ).pop({'name': _name.text.trim(), 'command': _cmd.text.trim()})
-              : null,
-          child: const Text('Save'),
+        ListenableBuilder(
+          listenable: Listenable.merge([_fields.name, _fields.command]),
+          builder: (context, _) {
+            final ready = _filled;
+            return FilledButton(
+              onPressed: ready == null
+                  ? null
+                  : () => Navigator.of(context).pop(ready),
+              child: const Text('Save'),
+            );
+          },
         ),
       ],
     );

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-import '../../../services/app_update.dart';
+import 'package:keystone/utils/app_update.dart';
 import '../cellular/preferred_towers.dart';
 import '../alerts/alerts_client.dart';
 import '../noob_rpc.dart';
@@ -428,24 +429,24 @@ class _HelperSheetState extends State<_HelperSheet> {
   }
 }
 
-class HistoryRow extends StatefulWidget {
-  const HistoryRow({super.key, required this.app, this.sources, this.helper});
-  final AppState app;
+class HistoryRow extends ConsumerStatefulWidget {
+  const HistoryRow({super.key, this.sources, this.helper});
   final List<HistorySource>? sources;
   final HelperInstaller? helper;
 
   @override
-  State<HistoryRow> createState() => _HistoryRowState();
+  ConsumerState<HistoryRow> createState() => _HistoryRowState();
 }
 
-class _HistoryRowState extends State<HistoryRow> {
+class _HistoryRowState extends ConsumerState<HistoryRow> {
   bool _busy = false;
 
   Future<void> _open() async {
-    final app = widget.app;
+    final bus = noobBus(ref);
+    final write = ref.read(writeQueueProvider).run;
     final sources =
-        widget.sources ?? [FiveGModemHistory(app), HelperHistory(app)];
-    final helper = widget.helper ?? HelperInstaller(app);
+        widget.sources ?? [FiveGModemHistory(bus), HelperHistory(bus)];
+    final helper = widget.helper ?? HelperInstaller(bus, write: write);
     setState(() => _busy = true);
     final now = DateTime.now();
     final first = loadHistory(
@@ -481,10 +482,10 @@ class _HistoryRowState extends State<HistoryRow> {
             }
             return loadHistory(sources, from, to);
           },
-          towers: PreferredTowers(app),
+          towers: PreferredTowers(bus, write: write),
           helper: helper,
           maxDays: days,
-          outages: (from, to) => alertOutages(AlertsClient.of(app), from, to),
+          outages: (from, to) => alertOutages(AlertsClient.of(bus), from, to),
         ),
       ),
     );
@@ -501,7 +502,6 @@ class _HistoryRowState extends State<HistoryRow> {
             child: CircularProgressIndicator(strokeWidth: 2),
           )
         : null,
-    chevron: !_busy,
     onTap: _busy ? null : _open,
   );
 }

@@ -1,0 +1,57 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "devices": [
+      {
+        "mac": "aa:bb:cc:dd:ee:01",
+        "ipv4": "192.168.10.21",
+        "ipv6": ["fd00::21"],
+        "name": "Test phone",
+        "hostname": "test-phone",
+        "online": true,
+        "conn": "wifi",
+        "ssid": "TestHome",
+        "iface": "phy0-ap0",
+        "band": "5g",
+        "signal": -52.5,
+        "noise": -91.0,
+        "rx_rate": 866000,
+        "tx_rate": 780000,
+        "connected": 3600,
+        "bytes": { "rx": 12345678, "tx": 2345678 },
+        "rates": { "down": 512.25, "up": 128.5 },
+        "lease": { "expires": 1800000000, "static": false, "static_name": "" },
+        "paused": false,
+        "banned": false,
+        "last_seen": 1799999999
+      },
+      {
+        "mac": "aa:bb:cc:dd:ee:02",
+        "ipv4": "192.168.10.22",
+        "ipv6": ["fd00::22", "fd00::23"],
+        "name": "Test tablet",
+        "hostname": "test-tablet",
+        "online": false,
+        "conn": "wifi",
+        "ssid": "TestHome",
+        "iface": "phy1-ap0",
+        "band": "2g",
+        "signal": -67.5,
+        "noise": -95.0,
+        "rx_rate": 72000,
+        "tx_rate": 54000,
+        "connected": 120,
+        "bytes": { "rx": 1234567, "tx": 234567 },
+        "rates": { "down": 64.5, "up": 32.25 },
+        "lease": { "expires": 1800003600, "static": true, "static_name": "Test static" },
+        "paused": true,
+        "banned": false,
+        "last_seen": 1799999000
+      }
+    ],
+    "ap_mode": false
+  }
+}

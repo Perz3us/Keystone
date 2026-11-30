@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:yet_another_luci_app/models/client.dart';
-import 'package:yet_another_luci_app/services/device_discovery.dart';
-import 'package:yet_another_luci_app/utils/client_naming_helper.dart';
+import 'package:keystone/screens/devices/device_discovery.dart';
+import 'package:keystone/utils/client_naming_helper.dart';
+import 'support/device_of.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 void main() {
   test('announcements map to the right kind', () {
@@ -40,7 +40,7 @@ void main() {
   });
 
   test('a laptop running Spotify keeps its laptop icon', () {
-    final c = Client(
+    final c = deviceOf(
       ipAddress: '192.168.1.183',
       macAddress: 'AA:BB:CC:00:01:83',
       hostname: 'LAPTOP-AB12CD3',
@@ -48,20 +48,20 @@ void main() {
     DeviceDiscovery.instance.value = {
       '192.168.1.183': '_spotify-connect._tcp. version=1.0 cpath=/zc/0',
     };
-    expect(ClientNamingHelper.getDeviceIcon(c), Icons.laptop_mac_rounded);
+    expect(clientIcon(c), LucideIcons.laptop);
     DeviceDiscovery.instance.value = const {};
   });
 
   test('a pick wins over the name and is saved', () async {
     SharedPreferences.setMockInitialValues({});
-    final c = Client(
+    final c = deviceOf(
       ipAddress: '10.0.0.9',
       macAddress: 'AA:BB:CC:00:00:09',
       hostname: 'Johns-iPhone',
     );
-    expect(ClientNamingHelper.getDeviceIcon(c), Icons.phone_android_rounded);
+    expect(clientIcon(c), LucideIcons.smartphone);
     await DeviceKindStore.instance.set('aa:bb:cc:00:00:09', DeviceKind.console);
-    expect(ClientNamingHelper.getDeviceIcon(c), Icons.sports_esports_rounded);
+    expect(clientIcon(c), LucideIcons.gamepad2);
     DeviceKindStore.instance.value = const {};
     await DeviceKindStore.instance.load();
     expect(
@@ -69,6 +69,6 @@ void main() {
       DeviceKind.console,
     );
     await DeviceKindStore.instance.set('aa:bb:cc:00:00:09', null);
-    expect(ClientNamingHelper.getDeviceIcon(c), Icons.phone_android_rounded);
+    expect(clientIcon(c), LucideIcons.smartphone);
   });
 }

@@ -1,432 +1,292 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/services/device_discovery.dart';
-import '../models/client.dart';
-import '../state/app_state.dart';
-import '../services/client_fingerprint_service.dart';
+import 'package:keystone/core/model/devices.dart';
+import 'package:keystone/core/model/enums.dart';
+import 'package:keystone/screens/devices/device_discovery.dart';
+import 'package:keystone/utils/fingerprints.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-class ClientNamingHelper {
-  static String getDisplayName(
-    String macAddress, {
-    AppState? appState,
-    Client? client,
-    String? fallbackHostname,
-  }) {
-    final normMac = normalizeMac(macAddress);
+const List<(IconData, List<String>)> _before = [
+  (
+    LucideIcons.router,
+    ['openwrt', 'router', 'repeater', 'gateway', 'mikrotik', 'unifi'],
+  ),
+  (LucideIcons.bellRing, ['doorbell', 'videodoorbell', 'chime']),
+  (
+    LucideIcons.lock,
+    ['lock', 'doorlock', 'smartlock', 'yale', 'august', 'schlage', 'nuki'],
+  ),
+  (
+    LucideIcons.radio,
+    [
+      'sensor',
+      'motion',
+      'contact',
+      'leak',
+      'smoke',
+      'humidity',
+      'pir',
+      'presence',
+    ],
+  ),
+  (
+    LucideIcons.video,
+    [
+      'camera',
+      'cam',
+      'cctv',
+      'ring',
+      'nest',
+      'reolink',
+      'wyze',
+      'imou',
+      'ezviz',
+      'hikvision',
+      'dahua',
+      'tapo',
+      'arlo',
+    ],
+  ),
+  (
+    LucideIcons.tv,
+    [
+      'tv',
+      'settopbox',
+      'firetv',
+      'apple tv',
+      'appletv',
+      'roku',
+      'chromecast',
+      'bravia',
+      'webos',
+      'shield',
+      'tcl',
+      'hisense',
+      'vizio',
+      'actv',
+    ],
+  ),
+  (
+    LucideIcons.watch,
+    [
+      'watch',
+      'applewatch',
+      'galaxywatch',
+      'fitbit',
+      'garmin',
+      'amazfit',
+      'miband',
+      'wearos',
+      'wearable',
+      'band',
+    ],
+  ),
+  (
+    LucideIcons.box,
+    [
+      'glasses',
+      'smartglasses',
+      'rayban',
+      'oculus',
+      'metaquest',
+      'quest',
+      'visionpro',
+      'pico',
+      'htcvive',
+      'headset',
+      'hololens',
+      ' vr',
+      '-vr',
+      'vr-',
+      'vr_',
+    ],
+  ),
+  (
+    LucideIcons.circuitBoard,
+    [
+      'esp32',
+      'esp8266',
+      'espressif',
+      'arduino',
+      'raspberry',
+      'raspbian',
+      'pihole',
+      'orangepi',
+      'bananapi',
+      'jetson',
+      'stm32',
+      'pico_w',
+      'devboard',
+      'nodemcu',
+      'microcontroller',
+      'riscv',
+    ],
+  ),
+  (
+    LucideIcons.server,
+    [
+      'nas',
+      'synology',
+      'qnap',
+      'truenas',
+      'unraid',
+      'freenas',
+      'proxmox',
+      'server',
+    ],
+  ),
+  (LucideIcons.brushCleaning, ['vacuum', 'roborock']),
+  (LucideIcons.thermometer, ['thermostat', 'ecobee']),
+  (LucideIcons.refrigerator, ['fridge', 'refrigerator']),
+  (LucideIcons.wind, ['aircon', 'purifier']),
+  (
+    LucideIcons.laptop,
+    ['laptop', 'macbook', 'thinkpad', 'notebook', 'surface'],
+  ),
+  (
+    LucideIcons.monitor,
+    ['desktop', 'pc', 'imac', 'macmini', 'macstudio', 'workstation', 'tower'],
+  ),
+];
 
-    final targetClient = client ?? appState?.findClientByMac(normMac);
-    if (targetClient != null) {
-      final name = targetClient.displayName;
-      if (name.isNotEmpty &&
-          name != 'Unknown' &&
-          normalizeMac(name) != normMac) {
-        return name;
-      }
-    }
+const List<(IconData, List<String>)> _after = [
+  (LucideIcons.tablet, ['ipad', 'tablet', 'kindle', 'tab']),
+  (
+    LucideIcons.gamepad2,
+    ['playstation', 'ps4', 'ps5', 'xbox', 'nintendo', 'switch', 'steamdeck'],
+  ),
+  (
+    LucideIcons.plug,
+    ['socket', 'plug', 'outlet', 'tuya', 'qubo', 'shelly', 'sonoff'],
+  ),
+  (LucideIcons.lightbulb, ['bulb', 'light', 'lamp']),
+  (LucideIcons.speaker, ['speaker', 'echo', 'alexa', 'sonos', 'homepod']),
+  (
+    LucideIcons.printer,
+    [
+      'printer',
+      'epson',
+      'canon',
+      'brother',
+      'laserjet',
+      'officejet',
+      'deskjet',
+      'pixma',
+      'ecotank',
+    ],
+  ),
+  (
+    LucideIcons.smartphone,
+    [
+      'mobile',
+      'phone',
+      'iphone',
+      'galaxy',
+      'pixel',
+      'redmi',
+      'realme',
+      'oneplus',
+      'oppo',
+      'vivo',
+      'android',
+      'xiaomi',
+      'huawei',
+      'honor',
+      'poco',
+      'nokia',
+      'motorola',
+      'infinix',
+      'tecno',
+    ],
+  ),
+];
 
-    if (appState != null) {
-      final hostHints =
-          appState.dashboardData?['hostHints'] as Map<String, dynamic>? ?? {};
-      final hint =
-          hostHints[normMac] ??
-          hostHints[macAddress] ??
-          hostHints[macAddress.toLowerCase()];
-      if (hint is Map) {
-        final staticName =
-            hint['staticLeaseName']?.toString() ?? hint['name']?.toString();
-        if (staticName != null &&
-            staticName.trim().isNotEmpty &&
-            staticName != 'Unknown' &&
-            staticName != '*' &&
-            normalizeMac(staticName) != normMac) {
-          return staticName.trim();
-        }
-        final hostName = hint['hostname']?.toString();
-        if (hostName != null &&
-            hostName.trim().isNotEmpty &&
-            hostName != 'Unknown' &&
-            hostName != '*' &&
-            normalizeMac(hostName) != normMac) {
-          return hostName.trim();
-        }
-      }
-    }
+const Map<String, IconData> _hintIcons = {
+  'speaker': LucideIcons.speaker,
+  'storage': LucideIcons.hardDrive,
+  'lightbulb': LucideIcons.lightbulb,
+  'developer_board': LucideIcons.circuitBoard,
+  'doorbell': LucideIcons.bellRing,
+  'videocam': LucideIcons.video,
+  'lock': LucideIcons.lock,
+  'power': LucideIcons.plug,
+  'thermostat': LucideIcons.thermometer,
+  'tv': LucideIcons.tv,
+  'bluetooth': LucideIcons.bluetooth,
+  'print': LucideIcons.printer,
+  'hub': LucideIcons.waypoints,
+  'sensors': LucideIcons.radio,
+  'cast': LucideIcons.cast,
+  'kitchen': LucideIcons.refrigerator,
+  'monitor_weight': LucideIcons.scale,
+  'bolt': LucideIcons.zap,
+  'memory': LucideIcons.cpu,
+  'router': LucideIcons.router,
+  'computer': LucideIcons.monitor,
+};
 
-    if (fallbackHostname != null &&
-        fallbackHostname.trim().isNotEmpty &&
-        fallbackHostname != 'Unknown' &&
-        fallbackHostname != '*' &&
-        normalizeMac(fallbackHostname) != normMac) {
-      return fallbackHostname.trim();
-    }
-
-    return normMac.isNotEmpty ? normMac : macAddress;
+IconData? _firstRule(List<(IconData, List<String>)> rules, String text) {
+  for (final (icon, words) in rules) {
+    if (words.any(text.contains)) return icon;
   }
+  return null;
+}
 
-  static final Expando<(Object, Object, IconData)> _iconCache = Expando();
+IconData? _macWord(String text) {
+  final words = text.split(RegExp('[^a-z0-9]+'));
+  if (!words.contains('mac')) return null;
+  return words.contains('mini') || words.contains('studio')
+      ? LucideIcons.monitor
+      : LucideIcons.laptop;
+}
 
-  static IconData getDeviceIcon(Client? client, {String? fallbackName}) {
-    if (client != null && fallbackName == null) {
-      final picks = DeviceKindStore.instance.value;
-      final seen = DeviceDiscovery.instance.value;
-      final cached = _iconCache[client];
-      if (cached != null &&
-          identical(cached.$1, picks) &&
-          identical(cached.$2, seen)) {
-        return cached.$3;
-      }
-      final icon = _computeDeviceIcon(client, fallbackName: null);
-      _iconCache[client] = (picks, seen, icon);
-      return icon;
-    }
-    return _computeDeviceIcon(client, fallbackName: fallbackName);
-  }
+String canonicalMac(String mac) {
+  if (mac.isEmpty) return mac;
+  return mac
+      .toUpperCase()
+      .split(RegExp('[:-]'))
+      .map((part) => part.length == 1 ? '0$part' : part)
+      .join(':');
+}
 
-  static IconData _computeDeviceIcon(Client? client, {String? fallbackName}) {
-    if (client == null) {
-      final text = (fallbackName ?? '').toLowerCase();
-      if (text.contains('tv')) return Icons.tv_rounded;
-      if (text.contains('laptop') || text.contains('macbook')) {
-        return Icons.laptop_mac_rounded;
-      }
-      return Icons.phone_android_rounded;
-    }
+bool _usableName(String? name, String mac) {
+  if (name == null) return false;
+  return name.trim().isNotEmpty &&
+      name != 'Unknown' &&
+      name != '*' &&
+      canonicalMac(name) != mac;
+}
 
-    final kind =
-        DeviceKindStore.instance.kindOf(client.macAddress) ??
-        DeviceDiscovery.instance.kindFor(client.ipAddress);
-    if (kind != null) return kind.icon;
+String clientLabel(String mac, {String? hostname}) {
+  final canon = canonicalMac(mac);
+  if (_usableName(hostname, canon)) return hostname!.trim();
+  return canon.isNotEmpty ? canon : mac;
+}
 
-    final fpService = ClientFingerprintService.instance;
-    if (fpService.isInitialized) {
-      final macMatch = fpService.lookupByMac(client.macAddress);
-      final hostCandidate =
-          (client.hostname.isNotEmpty && client.hostname != 'Unknown')
-          ? client.hostname
-          : client.dnsName;
-      final hostMatch = fpService.lookupByHostname(hostCandidate);
-      final match = macMatch ?? hostMatch;
-      if (match != null) {
-        final fpIcon = _mapIconHintToMaterial(match.iconHint);
-        if (fpIcon != null) return fpIcon;
-      }
-    }
+IconData clientIcon(Device device) {
+  final mac = canonicalMac(device.mac ?? '');
+  final kind =
+      DeviceKindStore.instance.kindOf(mac) ??
+      DeviceDiscovery.instance.kindFor(device.ipv4 ?? 'N/A');
+  if (kind != null) return kind.icon;
 
-    final nameLower = client.displayName.toLowerCase();
-    final vendorLower = (client.vendor ?? '').toLowerCase();
-    final dnsLower = (client.dnsName ?? '').toLowerCase();
-    final fullSearchText =
-        '$nameLower $vendorLower $dnsLower ${fallbackName ?? ''}';
+  final host = device.hostname ?? device.name ?? '';
+  final hint = Fingerprints.instance.iconHint(mac, host);
+  final hinted = hint == null ? null : _hintIcons[hint.toLowerCase()];
+  if (hinted != null) return hinted;
 
-    if (fullSearchText.contains('openwrt') ||
-        fullSearchText.contains('router') ||
-        fullSearchText.contains('repeater') ||
-        fullSearchText.contains('gateway') ||
-        fullSearchText.contains('mikrotik') ||
-        fullSearchText.contains('unifi')) {
-      return Icons.router_rounded;
-    }
-
-    if (fullSearchText.contains('doorbell') ||
-        fullSearchText.contains('videodoorbell') ||
-        fullSearchText.contains('chime')) {
-      return Icons.doorbell_rounded;
-    }
-
-    if (fullSearchText.contains('lock') ||
-        fullSearchText.contains('doorlock') ||
-        fullSearchText.contains('smartlock') ||
-        fullSearchText.contains('yale') ||
-        fullSearchText.contains('august') ||
-        fullSearchText.contains('schlage') ||
-        fullSearchText.contains('nuki')) {
-      return Icons.lock_rounded;
-    }
-
-    if (fullSearchText.contains('sensor') ||
-        fullSearchText.contains('motion') ||
-        fullSearchText.contains('contact') ||
-        fullSearchText.contains('leak') ||
-        fullSearchText.contains('smoke') ||
-        fullSearchText.contains('humidity') ||
-        fullSearchText.contains('pir') ||
-        fullSearchText.contains('presence')) {
-      return Icons.sensors_rounded;
-    }
-
-    if (fullSearchText.contains('camera') ||
-        fullSearchText.contains('cam') ||
-        fullSearchText.contains('cctv') ||
-        fullSearchText.contains('ring') ||
-        fullSearchText.contains('nest') ||
-        fullSearchText.contains('reolink') ||
-        fullSearchText.contains('wyze') ||
-        fullSearchText.contains('imou') ||
-        fullSearchText.contains('ezviz') ||
-        fullSearchText.contains('hikvision') ||
-        fullSearchText.contains('dahua') ||
-        fullSearchText.contains('tapo') ||
-        fullSearchText.contains('arlo')) {
-      return Icons.videocam_rounded;
-    }
-
-    if (fullSearchText.contains('tv') ||
-        fullSearchText.contains('settopbox') ||
-        fullSearchText.contains('firetv') ||
-        fullSearchText.contains('apple tv') ||
-        fullSearchText.contains('appletv') ||
-        fullSearchText.contains('roku') ||
-        fullSearchText.contains('chromecast') ||
-        fullSearchText.contains('bravia') ||
-        fullSearchText.contains('webos') ||
-        fullSearchText.contains('shield') ||
-        fullSearchText.contains('tcl') ||
-        fullSearchText.contains('hisense') ||
-        fullSearchText.contains('vizio') ||
-        fullSearchText.contains('actv')) {
-      return Icons.tv_rounded;
-    }
-
-    if (fullSearchText.contains('watch') ||
-        fullSearchText.contains('applewatch') ||
-        fullSearchText.contains('galaxywatch') ||
-        fullSearchText.contains('fitbit') ||
-        fullSearchText.contains('garmin') ||
-        fullSearchText.contains('amazfit') ||
-        fullSearchText.contains('miband') ||
-        fullSearchText.contains('wearos') ||
-        fullSearchText.contains('wearable') ||
-        fullSearchText.contains('band')) {
-      return Icons.watch_rounded;
-    }
-
-    if (fullSearchText.contains('glasses') ||
-        fullSearchText.contains('smartglasses') ||
-        fullSearchText.contains('rayban') ||
-        fullSearchText.contains('oculus') ||
-        fullSearchText.contains('metaquest') ||
-        fullSearchText.contains('quest') ||
-        fullSearchText.contains('visionpro') ||
-        fullSearchText.contains('pico') ||
-        fullSearchText.contains('htcvive') ||
-        fullSearchText.contains('headset') ||
-        fullSearchText.contains('hololens') ||
-        fullSearchText.contains(' vr') ||
-        fullSearchText.contains('-vr') ||
-        fullSearchText.contains('vr-') ||
-        fullSearchText.contains('vr_')) {
-      return Icons.view_in_ar_rounded;
-    }
-
-    if (fullSearchText.contains('esp32') ||
-        fullSearchText.contains('esp8266') ||
-        fullSearchText.contains('espressif') ||
-        fullSearchText.contains('arduino') ||
-        fullSearchText.contains('raspberry') ||
-        fullSearchText.contains('raspbian') ||
-        fullSearchText.contains('pihole') ||
-        fullSearchText.contains('orangepi') ||
-        fullSearchText.contains('bananapi') ||
-        fullSearchText.contains('jetson') ||
-        fullSearchText.contains('stm32') ||
-        fullSearchText.contains('pico_w') ||
-        fullSearchText.contains('devboard') ||
-        fullSearchText.contains('nodemcu') ||
-        fullSearchText.contains('microcontroller') ||
-        fullSearchText.contains('riscv')) {
-      return Icons.developer_board_rounded;
-    }
-
-    if (fullSearchText.contains('nas') ||
-        fullSearchText.contains('synology') ||
-        fullSearchText.contains('qnap') ||
-        fullSearchText.contains('truenas') ||
-        fullSearchText.contains('unraid') ||
-        fullSearchText.contains('freenas') ||
-        fullSearchText.contains('proxmox') ||
-        fullSearchText.contains('server')) {
-      return Icons.dns_rounded;
-    }
-
-    if (fullSearchText.contains('vacuum') ||
-        fullSearchText.contains('roborock')) {
-      return Icons.cleaning_services_rounded;
-    }
-    if (fullSearchText.contains('thermostat') ||
-        fullSearchText.contains('ecobee')) {
-      return Icons.thermostat_rounded;
-    }
-    if (fullSearchText.contains('fridge') ||
-        fullSearchText.contains('refrigerator')) {
-      return Icons.kitchen_rounded;
-    }
-    if (fullSearchText.contains('aircon') ||
-        fullSearchText.contains('purifier')) {
-      return Icons.air_rounded;
-    }
-
-    if (fullSearchText.contains('laptop') ||
-        fullSearchText.contains('macbook') ||
-        fullSearchText.contains('thinkpad') ||
-        fullSearchText.contains('notebook') ||
-        fullSearchText.contains('surface')) {
-      return Icons.laptop_mac_rounded;
-    }
-
-    if (fullSearchText.contains('desktop') ||
-        fullSearchText.contains('pc') ||
-        fullSearchText.contains('imac') ||
-        fullSearchText.contains('macmini') ||
-        fullSearchText.contains('macstudio') ||
-        fullSearchText.contains('workstation') ||
-        fullSearchText.contains('tower')) {
-      return Icons.desktop_windows_rounded;
-    }
-
-    final words = fullSearchText.split(RegExp('[^a-z0-9]+'));
-    if (words.contains('mac')) {
-      return words.contains('mini') || words.contains('studio')
-          ? Icons.desktop_windows_rounded
-          : Icons.laptop_mac_rounded;
-    }
-
-    if (fullSearchText.contains('ipad') ||
-        fullSearchText.contains('tablet') ||
-        fullSearchText.contains('kindle') ||
-        fullSearchText.contains('tab')) {
-      return Icons.tablet_mac_rounded;
-    }
-
-    if (fullSearchText.contains('playstation') ||
-        fullSearchText.contains('ps4') ||
-        fullSearchText.contains('ps5') ||
-        fullSearchText.contains('xbox') ||
-        fullSearchText.contains('nintendo') ||
-        fullSearchText.contains('switch') ||
-        fullSearchText.contains('steamdeck')) {
-      return Icons.sports_esports_rounded;
-    }
-
-    if (fullSearchText.contains('socket') ||
-        fullSearchText.contains('plug') ||
-        fullSearchText.contains('outlet') ||
-        fullSearchText.contains('tuya') ||
-        fullSearchText.contains('qubo') ||
-        fullSearchText.contains('shelly') ||
-        fullSearchText.contains('sonoff')) {
-      return Icons.power_rounded;
-    }
-    if (fullSearchText.contains('bulb') ||
-        fullSearchText.contains('light') ||
-        fullSearchText.contains('lamp')) {
-      return Icons.lightbulb_outline_rounded;
-    }
-    if (fullSearchText.contains('speaker') ||
-        fullSearchText.contains('echo') ||
-        fullSearchText.contains('alexa') ||
-        fullSearchText.contains('sonos') ||
-        fullSearchText.contains('homepod')) {
-      return Icons.speaker_rounded;
-    }
-
-    if (fullSearchText.contains('printer') ||
-        fullSearchText.contains('epson') ||
-        fullSearchText.contains('canon') ||
-        fullSearchText.contains('brother') ||
-        fullSearchText.contains('laserjet') ||
-        fullSearchText.contains('officejet') ||
-        fullSearchText.contains('deskjet') ||
-        fullSearchText.contains('pixma') ||
-        fullSearchText.contains('ecotank')) {
-      return Icons.print_rounded;
-    }
-
-    if (fullSearchText.contains('mobile') ||
-        fullSearchText.contains('phone') ||
-        fullSearchText.contains('iphone') ||
-        fullSearchText.contains('galaxy') ||
-        fullSearchText.contains('pixel') ||
-        fullSearchText.contains('redmi') ||
-        fullSearchText.contains('realme') ||
-        fullSearchText.contains('oneplus') ||
-        fullSearchText.contains('oppo') ||
-        fullSearchText.contains('vivo') ||
-        fullSearchText.contains('android') ||
-        fullSearchText.contains('xiaomi') ||
-        fullSearchText.contains('huawei') ||
-        fullSearchText.contains('honor') ||
-        fullSearchText.contains('poco') ||
-        fullSearchText.contains('nokia') ||
-        fullSearchText.contains('motorola') ||
-        fullSearchText.contains('infinix') ||
-        fullSearchText.contains('tecno')) {
-      return Icons.phone_android_rounded;
-    }
-
-    if (client.connectionType == ConnectionType.wireless) {
-      return Icons.phone_android_rounded;
-    } else {
-      return Icons.devices_rounded;
-    }
-  }
-
-  static IconData? _mapIconHintToMaterial(String hint) {
-    switch (hint.toLowerCase()) {
-      case 'speaker':
-        return Icons.speaker_rounded;
-      case 'storage':
-        return Icons.storage_rounded;
-      case 'lightbulb':
-        return Icons.lightbulb_rounded;
-      case 'developer_board':
-        return Icons.developer_board_rounded;
-      case 'doorbell':
-        return Icons.doorbell_rounded;
-      case 'videocam':
-        return Icons.videocam_rounded;
-      case 'lock':
-        return Icons.lock_rounded;
-      case 'power':
-        return Icons.power_rounded;
-      case 'thermostat':
-        return Icons.thermostat_rounded;
-      case 'tv':
-        return Icons.tv_rounded;
-      case 'bluetooth':
-        return Icons.bluetooth_rounded;
-      case 'print':
-        return Icons.print_rounded;
-      case 'hub':
-        return Icons.hub_rounded;
-      case 'sensors':
-        return Icons.sensors_rounded;
-      case 'cast':
-        return Icons.cast_rounded;
-      case 'kitchen':
-        return Icons.kitchen_rounded;
-      case 'monitor_weight':
-        return Icons.monitor_weight_rounded;
-      case 'bolt':
-        return Icons.bolt_rounded;
-      case 'memory':
-        return Icons.memory_rounded;
-      case 'router':
-        return Icons.router_rounded;
-      case 'computer':
-        return Icons.computer_rounded;
-      default:
-        return null;
-    }
-  }
-
-  static String normalizeMac(String mac) {
-    if (mac.isEmpty) return mac;
-    return mac
-        .toUpperCase()
-        .replaceAll('-', ':')
-        .split(':')
-        .map((b) => b.length == 1 ? '0$b' : b)
-        .join(':');
-  }
+  final names = [
+    device.lease?.staticName,
+    device.hostname ?? device.name,
+    device.name,
+  ];
+  final shown = names.firstWhere((v) => _usableName(v, mac), orElse: () => mac);
+  final text = (shown ?? mac).trim().toLowerCase();
+  return _firstRule(_before, text) ??
+      _macWord(text) ??
+      _firstRule(_after, text) ??
+      (device.conn == ConnKind.wifi
+          ? LucideIcons.smartphone
+          : LucideIcons.monitorSmartphone);
 }

@@ -1,0 +1,1286 @@
+{
+ "5gmodem_sms_forward": {
+  "forward": {
+   "subject": "String",
+   "message": "String"
+  }
+ },
+ "auto-pci-cell": {
+  "status": {},
+  "ports": {},
+  "test_port": {
+   "port": "String"
+  },
+  "clear_history": {}
+ },
+ "aw1000-voice": {
+  "info": {},
+  "missed_seen": {
+   "time": "Integer"
+  },
+  "restart": {
+   "name": "String"
+  },
+  "notify_status": {},
+  "notify_test": {},
+  "hook_install": {},
+  "log": {},
+  "sms_list": {},
+  "sms_send": {
+   "number": "String",
+   "text": "String"
+  },
+  "sms_delete": {
+   "indexes": "Array"
+  },
+  "sms_read": {
+   "time": "Integer"
+  }
+ },
+ "container": {
+  "set": {
+   "name": "String",
+   "script": "String",
+   "instances": "Table",
+   "triggers": "Array",
+   "validate": "Array",
+   "autostart": "Boolean",
+   "data": "Table"
+  },
+  "add": {
+   "name": "String",
+   "script": "String",
+   "instances": "Table",
+   "triggers": "Array",
+   "validate": "Array",
+   "autostart": "Boolean",
+   "data": "Table"
+  },
+  "list": {
+   "name": "String",
+   "verbose": "Boolean"
+  },
+  "delete": {
+   "name": "String",
+   "instance": "String"
+  },
+  "state": {
+   "spawn": "Boolean",
+   "name": "String"
+  },
+  "get_features": {},
+  "console_set": {
+   "name": "String",
+   "instance": "String"
+  },
+  "console_attach": {
+   "name": "String",
+   "instance": "String"
+  }
+ },
+ "dhcp": {
+  "ipv6leases": {},
+  "ipv6ra": {},
+  "add_lease": {
+   "ip": "String",
+   "mac": "Array",
+   "duid": "Array",
+   "hostid": "String",
+   "leasetime": "String",
+   "name": "String"
+  }
+ },
+ "dnsmasq": {
+  "metrics": {},
+  "set_connmark_allowlist": {
+   "mark": "Integer",
+   "mask": "Integer",
+   "patterns": "Array"
+  }
+ },
+ "dnsmasq.dns": {},
+ "downloads": {
+  "status": {},
+  "add": {
+   "uri": "String",
+   "dir": "String"
+  },
+  "torrents": {
+   "enable": "Boolean",
+   "ack": "Boolean"
+  },
+  "mkdir": {
+   "path": "String",
+   "view": "String"
+  },
+  "rename": {
+   "path": "String",
+   "name": "String",
+   "view": "String"
+  },
+  "move": {
+   "from": "String",
+   "to": "String",
+   "view": "String"
+  },
+  "copy": {
+   "from": "String",
+   "to": "String",
+   "view": "String"
+  },
+  "delete": {
+   "path": "String",
+   "view": "String"
+  },
+  "ytdlp_add": {
+   "url": "String",
+   "quality": "String"
+  },
+  "ytdlp_status": {},
+  "repair": {
+   "dev": "String"
+  },
+  "install_check": {
+   "pkg": "String"
+  },
+  "install": {
+   "pkg": "String",
+   "anyway": "Boolean"
+  },
+  "install_status": {},
+  "cookies": {
+   "action": "String"
+  }
+ },
+ "file": {
+  "read": {
+   "path": "String",
+   "base64": "Boolean",
+   "ubus_rpc_session": "String"
+  },
+  "write": {
+   "path": "String",
+   "data": "String",
+   "append": "Boolean",
+   "mode": "Integer",
+   "base64": "Boolean",
+   "ubus_rpc_session": "String"
+  },
+  "list": {
+   "path": "String",
+   "ubus_rpc_session": "String"
+  },
+  "lstat": {
+   "path": "String",
+   "ubus_rpc_session": "String"
+  },
+  "stat": {
+   "path": "String",
+   "ubus_rpc_session": "String"
+  },
+  "md5": {
+   "path": "String",
+   "ubus_rpc_session": "String"
+  },
+  "remove": {
+   "path": "String",
+   "ubus_rpc_session": "String"
+  },
+  "exec": {
+   "command": "String",
+   "params": "Array",
+   "env": "Table",
+   "ubus_rpc_session": "String"
+  }
+ },
+ "fxs": {
+  "add_number": {
+   "kind": "String",
+   "name": "String",
+   "number": "String"
+  },
+  "badges": {},
+  "history_seen": {},
+  "update_check": {},
+  "update_install": {},
+  "quiet_set": {
+   "minutes": "Integer"
+  },
+  "quiet_status": {},
+  "quiet_seen": {},
+  "rec_status": {},
+  "rec_keep": {
+   "name": "String",
+   "keep": "Boolean"
+  },
+  "rec_delete": {
+   "name": "String"
+  },
+  "sip_vpn_status": {},
+  "set_sip_vpn": {
+   "enabled": "Boolean",
+   "interface": "String"
+  },
+  "sip_qr": {
+   "phone": "String"
+  },
+  "mqtt_status": {},
+  "forward_get": {
+   "reason": "String"
+  },
+  "forward_set": {
+   "reason": "String",
+   "number": "String",
+   "seconds": "String"
+  },
+  "ussd": {
+   "code": "String",
+   "reply": "String"
+  },
+  "ussd_end": {},
+  "sip_services": {},
+  "set_sip": {
+   "enabled": "Boolean",
+   "name": "String"
+  },
+  "status": {},
+  "version": {},
+  "calls": {},
+  "history": {},
+  "delete_calls": {
+   "lines": "Array"
+  },
+  "clear_history": {},
+  "clear_guard": {},
+  "set_enabled": {
+   "enabled": "Boolean"
+  },
+  "ring_test": {},
+  "ring": {
+   "seconds": "Integer"
+  },
+  "click_call": {
+   "number": "String"
+  },
+  "backup": {},
+  "restore": {}
+ },
+ "fxs_sip": {
+  "phones": {},
+  "status": {},
+  "dial": {
+   "line": "String",
+   "number": "String",
+   "digit": "String"
+  },
+  "answer": {
+   "line": "String",
+   "number": "String",
+   "digit": "String"
+  },
+  "reject": {
+   "line": "String",
+   "number": "String",
+   "digit": "String"
+  },
+  "hangup": {
+   "line": "String",
+   "number": "String",
+   "digit": "String"
+  },
+  "digit": {
+   "line": "String",
+   "number": "String",
+   "digit": "String"
+  }
+ },
+ "hostapd": {
+  "reload": {
+   "phy": "String",
+   "radio": "Integer"
+  },
+  "apsta_state": {
+   "phy": "String",
+   "radio": "Integer",
+   "up": "Boolean",
+   "frequency": "Integer",
+   "sec_chan_offset": "Integer",
+   "csa": "Boolean",
+   "csa_count": "Integer"
+  },
+  "config_get_macaddr_list": {
+   "phy": "String",
+   "radio": "Integer"
+  },
+  "switch_channel": {
+   "phy": "String",
+   "radio": "Integer",
+   "csa_count": "Integer",
+   "sec_channel": "Integer",
+   "oper_chwidth": "Integer",
+   "frequency": "Integer",
+   "center_freq1": "Integer",
+   "center_freq2": "Integer"
+  },
+  "mld_set": {
+   "config": "Table"
+  },
+  "config_reset": {},
+  "config_set": {
+   "phy": "String",
+   "radio": "Integer",
+   "config": "String",
+   "prev_config": "String"
+  },
+  "config_add": {
+   "iface": "String",
+   "config": "String"
+  },
+  "config_remove": {
+   "iface": "String"
+  },
+  "bss_info": {
+   "iface": "String"
+  }
+ },
+ "hostapd-auth": {},
+ "hostapd.phy0-ap0": {
+  "reload": {},
+  "get_clients": {},
+  "get_sta_ies": {
+   "address": "String"
+  },
+  "get_status": {},
+  "del_client": {
+   "addr": "String",
+   "reason": "Integer",
+   "deauth": "Boolean",
+   "ban_time": "Integer"
+  },
+  "update_airtime": {
+   "sta": "String",
+   "weight": "Integer"
+  },
+  "list_bans": {},
+  "wps_start": {},
+  "wps_status": {},
+  "wps_cancel": {},
+  "update_beacon": {},
+  "get_features": {},
+  "switch_chan": {
+   "freq": "Integer",
+   "bcn_count": "Integer",
+   "center_freq1": "Integer",
+   "center_freq2": "Integer",
+   "bandwidth": "Integer",
+   "sec_channel_offset": "Integer",
+   "ht": "Boolean",
+   "vht": "Boolean",
+   "he": "Boolean",
+   "block_tx": "Boolean",
+   "force": "Boolean"
+  },
+  "set_vendor_elements": {
+   "vendor_elements": "String"
+  },
+  "notify_response": {
+   "notify_response": "Integer"
+  },
+  "bss_mgmt_enable": {
+   "neighbor_report": "Boolean",
+   "beacon_report": "Boolean",
+   "link_measurement": "Boolean",
+   "bss_transition": "Boolean"
+  },
+  "rrm_nr_get_own": {},
+  "rrm_nr_list": {},
+  "rrm_nr_set": {
+   "list": "Array"
+  },
+  "rrm_beacon_req": {
+   "addr": "String",
+   "mode": "Integer",
+   "op_class": "Integer",
+   "channel": "Integer",
+   "duration": "Integer",
+   "bssid": "String",
+   "ssid": "String"
+  },
+  "link_measurement_req": {
+   "addr": "String",
+   "tx-power-used": "Integer",
+   "tx-power-max": "Integer"
+  },
+  "bss_transition_request": {
+   "addr": "String",
+   "disassociation_imminent": "Boolean",
+   "disassociation_timer": "Integer",
+   "validity_period": "Integer",
+   "neighbors": "Array",
+   "abridged": "Boolean",
+   "dialog_token": "Integer",
+   "mbo_reason": "Integer",
+   "cell_pref": "Integer",
+   "reassoc_delay": "Integer"
+  }
+ },
+ "hostapd.phy1-ap0": {
+  "reload": {},
+  "get_clients": {},
+  "get_sta_ies": {
+   "address": "String"
+  },
+  "get_status": {},
+  "del_client": {
+   "addr": "String",
+   "reason": "Integer",
+   "deauth": "Boolean",
+   "ban_time": "Integer"
+  },
+  "update_airtime": {
+   "sta": "String",
+   "weight": "Integer"
+  },
+  "list_bans": {},
+  "wps_start": {},
+  "wps_status": {},
+  "wps_cancel": {},
+  "update_beacon": {},
+  "get_features": {},
+  "switch_chan": {
+   "freq": "Integer",
+   "bcn_count": "Integer",
+   "center_freq1": "Integer",
+   "center_freq2": "Integer",
+   "bandwidth": "Integer",
+   "sec_channel_offset": "Integer",
+   "ht": "Boolean",
+   "vht": "Boolean",
+   "he": "Boolean",
+   "block_tx": "Boolean",
+   "force": "Boolean"
+  },
+  "set_vendor_elements": {
+   "vendor_elements": "String"
+  },
+  "notify_response": {
+   "notify_response": "Integer"
+  },
+  "bss_mgmt_enable": {
+   "neighbor_report": "Boolean",
+   "beacon_report": "Boolean",
+   "link_measurement": "Boolean",
+   "bss_transition": "Boolean"
+  },
+  "rrm_nr_get_own": {},
+  "rrm_nr_list": {},
+  "rrm_nr_set": {
+   "list": "Array"
+  },
+  "rrm_beacon_req": {
+   "addr": "String",
+   "mode": "Integer",
+   "op_class": "Integer",
+   "channel": "Integer",
+   "duration": "Integer",
+   "bssid": "String",
+   "ssid": "String"
+  },
+  "link_measurement_req": {
+   "addr": "String",
+   "tx-power-used": "Integer",
+   "tx-power-max": "Integer"
+  },
+  "bss_transition_request": {
+   "addr": "String",
+   "disassociation_imminent": "Boolean",
+   "disassociation_timer": "Integer",
+   "validity_period": "Integer",
+   "neighbors": "Array",
+   "abridged": "Boolean",
+   "dialog_token": "Integer",
+   "mbo_reason": "Integer",
+   "cell_pref": "Integer",
+   "reassoc_delay": "Integer"
+  }
+ },
+ "hotplug.block": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.button": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.dhcp": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.firmware": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.ieee80211": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.iface": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.leds": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.neigh": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.net": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.ntp": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.openvpn": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.tftp": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.tty": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.usb": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.usbmisc": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "hotplug.wwan": {
+  "call": {
+   "env": "Array"
+  }
+ },
+ "iwinfo": {
+  "devices": {},
+  "info": {
+   "device": "String"
+  },
+  "scan": {
+   "device": "String"
+  },
+  "assoclist": {
+   "device": "String",
+   "mac": "String"
+  },
+  "freqlist": {
+   "device": "String"
+  },
+  "txpowerlist": {
+   "device": "String"
+  },
+  "countrylist": {
+   "device": "String"
+  },
+  "survey": {
+   "device": "String"
+  },
+  "phyname": {
+   "section": "String"
+  }
+ },
+ "keystone.alerts": {
+  "info": {},
+  "events": {
+   "since": "Integer"
+  },
+  "set": {
+   "internet": "Table",
+   "signal": "Table",
+   "device": "Table",
+   "data": "Table",
+   "restart": "Table"
+  },
+  "clear": {},
+  "pair": {},
+  "reset_key": {},
+  "feed": {
+   "since": "Integer",
+   "nonce": "String",
+   "proof": "String"
+  }
+ },
+ "keystone.cellguard": {
+  "info": {},
+  "arm": {
+   "pci": "String",
+   "arfcn": "String",
+   "nr": "Boolean"
+  },
+  "disarm": {},
+  "ack": {}
+ },
+ "keystone.devices": {
+  "info": {},
+  "usage": {
+   "period": "String"
+  }
+ },
+ "keystone.history": {
+  "info": {},
+  "history": {
+   "from": "Integer",
+   "to": "Integer"
+  },
+  "set": {
+   "keep_days": "Integer"
+  },
+  "set_plan": {
+   "sim": "String",
+   "plan": "String",
+   "allowance_gb": "Integer",
+   "billing_day": "Integer"
+  }
+ },
+ "log": {
+  "read": {
+   "lines": "Integer",
+   "stream": "Boolean",
+   "oneshot": "Boolean"
+  },
+  "write": {
+   "event": "String"
+  }
+ },
+ "luci": {
+  "getVersion": {},
+  "getInitList": {
+   "name": "String"
+  },
+  "setInitAction": {
+   "name": "String",
+   "action": "String"
+  },
+  "getUnixtime": {},
+  "setLocaltime": {
+   "localtime": "Integer"
+  },
+  "getTimezones": {},
+  "getLEDs": {},
+  "getUSBDevices": {},
+  "getConntrackHelpers": {},
+  "getFeatures": {},
+  "getSwconfigFeatures": {
+   "switch": "String"
+  },
+  "getSwconfigPortState": {
+   "switch": "String"
+  },
+  "setPassword": {
+   "username": "String",
+   "password": "String"
+  },
+  "getBlockDevices": {},
+  "setBlockDetect": {},
+  "getMountPoints": {},
+  "getRealtimeStats": {
+   "mode": "String",
+   "device": "String"
+  },
+  "getConntrackList": {},
+  "getProcessList": {},
+  "getBuiltinEthernetPorts": {},
+  "getOdhcp6cStats": {},
+  "getCPUBench": {},
+  "getCPUInfo": {},
+  "getCPUUsage": {},
+  "getTempInfo": {},
+  "getOnlineUsers": {},
+  "getETHInfo": {}
+ },
+ "luci-rpc": {
+  "getNetworkDevices": {},
+  "getWirelessDevices": {},
+  "getHostHints": {},
+  "getDUIDHints": {},
+  "getBoardJSON": {},
+  "getDHCPLeases": {
+   "family": "Integer"
+  }
+ },
+ "luci.aw1k-led": {
+  "night_enable": {},
+  "night_disable": {}
+ },
+ "luci.noobwrt_wallpaper": {
+  "get_url": {},
+  "set_custom": {},
+  "remove_custom": {}
+ },
+ "luci.wireguard": {
+  "generatePsk": {},
+  "generateKeyPair": {},
+  "getPublicAndPrivateKeyFromPrivate": {
+   "privkey": "String"
+  },
+  "getWgInstances": {}
+ },
+ "luci.wol": {
+  "stat": {},
+  "exec": {
+   "name": "String",
+   "args": "Array"
+  }
+ },
+ "minidiskmanager": {
+  "create_partition": {
+   "device": "String",
+   "type": "String",
+   "fstype": "String",
+   "size": "String",
+   "layout": "String",
+   "label": "String",
+   "reserved_space": "String",
+   "reserved_unit": "String"
+  },
+  "delete_partition": {
+   "partition": "String"
+  },
+  "format_partition": {
+   "device": "String",
+   "fstype": "String",
+   "label": "String",
+   "reserved_space": "String",
+   "reserved_unit": "String"
+  },
+  "resize_partition": {
+   "partition": "String",
+   "new_size": "String",
+   "unit": "String"
+  },
+  "wipe_disk": {
+   "device": "String"
+  },
+  "check_operation": {
+   "pid": "String"
+  }
+ },
+ "modem-sip": {
+  "status": {},
+  "phone_add": {
+   "name": "String"
+  },
+  "phone_remove": {
+   "name": "String"
+  },
+  "phone_login": {
+   "name": "String"
+  },
+  "phone_password": {
+   "name": "String",
+   "password": "String"
+  },
+  "phone_rename": {
+   "name": "String",
+   "new": "String"
+  },
+  "settings": {},
+  "set_settings": {
+   "port": "Integer",
+   "rtp_from": "Integer",
+   "rtp_to": "Integer",
+   "hd": "Boolean"
+  },
+  "update_check": {},
+  "update_install": {}
+ },
+ "mwan3": {
+  "status": {
+   "section": "String",
+   "interface": "String"
+  }
+ },
+ "network": {
+  "restart": {},
+  "reload": {},
+  "add_host_route": {
+   "target": "String",
+   "v6": "Boolean",
+   "interface": "String",
+   "exclude": "Boolean"
+  },
+  "get_proto_handlers": {},
+  "add_dynamic": {
+   "name": "String"
+  },
+  "netns_updown": {
+   "jail": "String",
+   "start": "Boolean"
+  }
+ },
+ "network.device": {
+  "status": {
+   "name": "String"
+  },
+  "set_alias": {
+   "alias": "Array",
+   "device": "String"
+  },
+  "set_state": {
+   "name": "String",
+   "defer": "Boolean",
+   "auth_status": "Boolean",
+   "auth_vlans": "Array"
+  },
+  "stp_init": {}
+ },
+ "network.interface": {
+  "up": {},
+  "down": {},
+  "renew": {},
+  "status": {},
+  "prepare": {},
+  "dump": {},
+  "add_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "remove_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "notify_proto": {},
+  "remove": {},
+  "set_data": {}
+ },
+ "network.interface.lan": {
+  "up": {},
+  "down": {},
+  "renew": {},
+  "status": {},
+  "prepare": {},
+  "dump": {},
+  "add_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "remove_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "notify_proto": {},
+  "remove": {},
+  "set_data": {}
+ },
+ "network.interface.loopback": {
+  "up": {},
+  "down": {},
+  "renew": {},
+  "status": {},
+  "prepare": {},
+  "dump": {},
+  "add_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "remove_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "notify_proto": {},
+  "remove": {},
+  "set_data": {}
+ },
+ "network.interface.modem": {
+  "up": {},
+  "down": {},
+  "renew": {},
+  "status": {},
+  "prepare": {},
+  "dump": {},
+  "add_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "remove_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "notify_proto": {},
+  "remove": {},
+  "set_data": {}
+ },
+ "network.interface.openvpn": {
+  "up": {},
+  "down": {},
+  "renew": {},
+  "status": {},
+  "prepare": {},
+  "dump": {},
+  "add_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "remove_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "notify_proto": {},
+  "remove": {},
+  "set_data": {}
+ },
+ "network.rrdns": {
+  "lookup": {
+   "addrs": "Array",
+   "timeout": "Integer",
+   "server": "String",
+   "port": "(unknown)",
+   "limit": "Integer"
+  }
+ },
+ "network.wireless": {
+  "up": {
+   "device": "String"
+  },
+  "down": {
+   "device": "String"
+  },
+  "retry": {
+   "device": "String"
+  },
+  "reconf": {
+   "device": "String"
+  },
+  "status": {
+   "device": "String"
+  },
+  "notify": {
+   "device": "String",
+   "command": "Integer",
+   "interface": "String",
+   "vlan": "String",
+   "data": "Table"
+  },
+  "get_validate": {
+   "device": "String"
+  }
+ },
+ "rc": {
+  "list": {
+   "name": "String",
+   "skip_running_check": "Boolean"
+  },
+  "init": {
+   "name": "String",
+   "action": "String"
+  }
+ },
+ "service": {
+  "set": {
+   "name": "String",
+   "script": "String",
+   "instances": "Table",
+   "triggers": "Array",
+   "validate": "Array",
+   "autostart": "Boolean",
+   "data": "Table"
+  },
+  "add": {
+   "name": "String",
+   "script": "String",
+   "instances": "Table",
+   "triggers": "Array",
+   "validate": "Array",
+   "autostart": "Boolean",
+   "data": "Table"
+  },
+  "list": {
+   "name": "String",
+   "verbose": "Boolean"
+  },
+  "delete": {
+   "name": "String",
+   "instance": "String"
+  },
+  "signal": {
+   "name": "String",
+   "instance": "String",
+   "signal": "Integer"
+  },
+  "update_start": {
+   "name": "String"
+  },
+  "update_complete": {
+   "name": "String"
+  },
+  "event": {
+   "type": "String",
+   "data": "Table"
+  },
+  "validate": {
+   "package": "String",
+   "type": "String",
+   "service": "String"
+  },
+  "get_data": {
+   "name": "String",
+   "instance": "String",
+   "type": "String"
+  },
+  "set_data": {
+   "name": "String",
+   "instance": "String",
+   "data": "Table"
+  },
+  "state": {
+   "spawn": "Boolean",
+   "name": "String"
+  },
+  "watchdog": {
+   "mode": "Integer",
+   "timeout": "Integer",
+   "name": "String",
+   "instance": "String"
+  }
+ },
+ "session": {
+  "create": {
+   "timeout": "Integer"
+  },
+  "list": {
+   "ubus_rpc_session": "String"
+  },
+  "grant": {
+   "ubus_rpc_session": "String",
+   "scope": "String",
+   "objects": "Array"
+  },
+  "revoke": {
+   "ubus_rpc_session": "String",
+   "scope": "String",
+   "objects": "Array"
+  },
+  "access": {
+   "ubus_rpc_session": "String",
+   "scope": "String",
+   "object": "String",
+   "function": "String"
+  },
+  "set": {
+   "ubus_rpc_session": "String",
+   "values": "Table"
+  },
+  "get": {
+   "ubus_rpc_session": "String",
+   "keys": "Array"
+  },
+  "unset": {
+   "ubus_rpc_session": "String",
+   "keys": "Array"
+  },
+  "destroy": {
+   "ubus_rpc_session": "String"
+  },
+  "login": {
+   "username": "String",
+   "password": "String",
+   "timeout": "Integer"
+  }
+ },
+ "system": {
+  "board": {},
+  "info": {},
+  "reboot": {},
+  "watchdog": {
+   "frequency": "Integer",
+   "timeout": "Integer",
+   "magicclose": "Boolean",
+   "stop": "Boolean"
+  },
+  "signal": {
+   "pid": "Integer",
+   "signum": "Integer"
+  },
+  "validate_firmware_image": {
+   "path": "String"
+  },
+  "sysupgrade": {
+   "path": "String",
+   "force": "Boolean",
+   "backup": "String",
+   "prefix": "String",
+   "command": "String",
+   "options": "Table"
+  }
+ },
+ "tailscale": {
+  "get_status": {},
+  "get_settings": {},
+  "set_settings": {
+   "form_data": "Table"
+  },
+  "do_login": {
+   "form_data": "Table"
+  },
+  "do_logout": {},
+  "get_subroutes": {},
+  "setup_firewall": {}
+ },
+ "uci": {
+  "configs": {},
+  "get": {
+   "config": "String",
+   "section": "String",
+   "option": "String",
+   "type": "String",
+   "match": "Table",
+   "ubus_rpc_session": "String"
+  },
+  "state": {
+   "config": "String",
+   "section": "String",
+   "option": "String",
+   "type": "String",
+   "match": "Table",
+   "ubus_rpc_session": "String"
+  },
+  "add": {
+   "config": "String",
+   "type": "String",
+   "name": "String",
+   "values": "Table",
+   "ubus_rpc_session": "String"
+  },
+  "set": {
+   "config": "String",
+   "section": "String",
+   "type": "String",
+   "match": "Table",
+   "values": "Table",
+   "ubus_rpc_session": "String"
+  },
+  "delete": {
+   "config": "String",
+   "section": "String",
+   "type": "String",
+   "match": "Table",
+   "option": "String",
+   "options": "Array",
+   "ubus_rpc_session": "String"
+  },
+  "rename": {
+   "config": "String",
+   "section": "String",
+   "option": "String",
+   "name": "String",
+   "ubus_rpc_session": "String"
+  },
+  "order": {
+   "config": "String",
+   "sections": "Array",
+   "ubus_rpc_session": "String"
+  },
+  "changes": {
+   "config": "String",
+   "ubus_rpc_session": "String"
+  },
+  "revert": {
+   "config": "String",
+   "ubus_rpc_session": "String"
+  },
+  "commit": {
+   "config": "String",
+   "ubus_rpc_session": "String"
+  },
+  "apply": {
+   "rollback": "Boolean",
+   "timeout": "Integer",
+   "ubus_rpc_session": "String"
+  },
+  "confirm": {
+   "ubus_rpc_session": "String"
+  },
+  "rollback": {
+   "ubus_rpc_session": "String"
+  },
+  "reload_config": {}
+ },
+ "wpa_supplicant": {
+  "phy_set_state": {
+   "phy": "String",
+   "radio": "Integer",
+   "stop": "Boolean"
+  },
+  "phy_set_macaddr_list": {
+   "phy": "String",
+   "radio": "Integer",
+   "macaddr": "Array"
+  },
+  "phy_status": {
+   "phy": "String",
+   "radio": "Integer"
+  },
+  "iface_status": {
+   "name": "String"
+  },
+  "mld_set": {
+   "config": "Table"
+  },
+  "mld_start": {},
+  "config_set": {
+   "phy": "String",
+   "radio": "Integer",
+   "num_global_macaddr": "Integer",
+   "macaddr_base": "String",
+   "config": "Array",
+   "defer": "Boolean"
+  },
+  "config_add": {
+   "driver": "String",
+   "iface": "String",
+   "bridge": "String",
+   "hostapd_ctrl": "String",
+   "ctrl": "String",
+   "config": "String"
+  },
+  "config_remove": {
+   "iface": "String"
+  },
+  "bss_info": {
+   "iface": "String"
+  }
+ }
+}

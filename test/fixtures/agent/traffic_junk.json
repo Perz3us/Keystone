@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "sources": ["bandix", "quantum", 5, null, "keystone.devices"],
+    "wan": {
+      "rx": "1234567890",
+      "tx": null,
+      "period_down": "n/a",
+      "period_up": 7
+    },
+    "devices": [
+      { "mac": "aa:bb:cc:dd:ee:01", "name": 5, "down": "1200.5", "up": null },
+      1,
+      "x",
+      null
+    ],
+    "period_start": 5,
+    "period_end": {}
+  }
+}

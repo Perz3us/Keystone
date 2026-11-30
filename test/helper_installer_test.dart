@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/helper_installer.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/modules/noobwrt/history/helper_installer.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
-class _FakeApp extends Fake implements AppState {}
+class _FakeApp extends Fake implements Ubus {}
 
 class _Io implements RouterIo {
   _Io({
@@ -150,12 +150,14 @@ HelperInstaller _make(
   Future<String?> Function()? version,
   Future<List<int>> Function(String)? download,
   List<HelperInstaller>? needs,
+  NoobRunner? write,
 }) {
   var n = 0;
   return HelperInstaller(
     _FakeApp(),
     io: io,
     needs: needs,
+    write: write,
     package: package ?? 'keystone-history',
     latest: () async => offline ? throw Exception('no net') : rel,
     download: download ?? (url) async => bytes ?? [1, 2, 3],
@@ -196,6 +198,20 @@ void main() {
         .toList();
     expect(trips, hasLength(3), reason: trips.join(' | '));
     expect(io.reads, 0);
+  });
+
+  test('the copy and the install launch go through the write runner', () async {
+    final io = _Io(apk: true);
+    var queued = 0;
+    final h = _make(
+      io,
+      write: <T>(Future<T> Function() f) {
+        queued++;
+        return f();
+      },
+    );
+    await h.install();
+    expect(queued, 2);
   });
 
   test('installs from the phone and never asks the router to fetch', () async {
@@ -253,7 +269,7 @@ void main() {
         _Io(urlLog: 'no route'),
         download: (_) async => throw Exception('net'),
       ).install(),
-      _says('no route · Could not download the package on the phone'),
+      _says('no route · Couldn\'t download the package on the phone'),
     );
     await expectLater(
       _make(_Io(refuseWrite: const NoobRpcError('Not supported'))).install(),
@@ -288,7 +304,7 @@ void main() {
       throwUrl: true,
       refuseWrite: const NoobRpcError('Permission denied'),
     );
-    await expectLater(_make(io).install(), _says('Could not reach the router'));
+    await expectLater(_make(io).install(), _says('Couldn\'t reach the router'));
   });
 
   test('install that never finishes says it is still installing', () async {
@@ -304,7 +320,7 @@ void main() {
         _Io(),
         download: (_) async => throw Exception('SocketException'),
       ).install(),
-      _says('Could not download the package on the phone'),
+      _says('Couldn\'t download the package on the phone'),
     );
   });
 

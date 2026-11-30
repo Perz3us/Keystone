@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "id": "packages",
+    "configs": {},
+    "status": {
+      "engine": "quantum",
+      "free_bytes": "104857600",
+      "installed": [
+        { "name": "busybox", "version": 1 },
+        { "name": null, "version": null },
+        1,
+        "x",
+        null
+      ]
+    }
+  }
+}

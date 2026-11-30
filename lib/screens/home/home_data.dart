@@ -1,48 +1,63 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/background/widget_data.dart';
-import 'package:yet_another_luci_app/background/widget_lines.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/datacap/data_plan.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/signal_overview.dart';
-import 'package:yet_another_luci_app/screens/home/home_status.dart';
-import 'package:yet_another_luci_app/screens/stats/wan_usage.dart';
+import 'package:keystone/background/widget_data.dart';
+import 'package:keystone/background/widget_lines.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/noobwrt/datacap/data_plan.dart';
+import 'package:keystone/modules/noobwrt/modem/signal_overview.dart';
+import 'package:keystone/screens/home/home_status.dart';
+import 'package:keystone/screens/stats/wan_usage.dart';
 
 const _months = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
 ];
 
-String dayMonth(DateTime d) => '${d.day} ${_months[d.month - 1]}';
+String dayMonth(DateTime d) {
+  final month = _months[d.month - 1];
+  return '${d.day} $month';
+}
 
 List<String> dataLines(SimPlan p, DateTime now) {
-  final s = capStatus(p, now);
-  final limit = s.limit;
+  final cap = capStatus(p, now);
+  final ceiling = cap.limit;
   final counted = p.since;
-  if (limit == null) {
-    final since = counted != null
-        ? 'since ${dayMonth(counted)}'
-        : p.periodStart.day == 1
-        ? 'this month'
-        : 'since ${dayMonth(p.periodStart)}';
-    return ['${sizeWords(p.used)} $since'];
+  if (ceiling == null) {
+    final amount = sizeWords(p.used);
+    if (counted != null) return ['$amount since ${dayMonth(counted)}'];
+    final first = p.periodStart;
+    return [
+      first.day == 1
+          ? '$amount this month'
+          : '$amount since ${dayMonth(first)}',
+    ];
   }
+  final allowance = p.allowanceGb;
+  final nextPeriod = p.periodEnd.add(const Duration(days: 1));
+  final resets = 'resets ${dayMonth(nextPeriod)}';
   final partial = counted == null ? null : 'Counted since ${dayMonth(counted)}';
-  final resets = 'resets ${dayMonth(p.periodEnd.add(const Duration(days: 1)))}';
+  final exhausted = p.used >= ceiling;
   if (p.kind == PlanKind.fairuse) {
-    if (p.used >= limit) {
-      return ['Past the ${p.allowanceGb} GB fair-use limit · $resets'];
-    }
-    final used = (p.used / 1e9).toStringAsFixed(1);
-    return ['$used of ${p.allowanceGb} GB before it slows down', ?partial];
+    if (exhausted) return ['Past the $allowance GB fair-use limit · $resets'];
+    final gb = (p.used / 1e9).toStringAsFixed(1);
+    return ['$gb of $allowance GB before it slows down', ?partial];
   }
-  if (p.used >= limit) return ['Data used up · $resets'];
-  final left = s.daysLeft == 1 ? '1 day left' : '${s.daysLeft} days left';
+  if (exhausted) return ['Data used up · $resets'];
+  final share = (p.used * 100 / ceiling).floor();
+  final left = cap.daysLeft;
+  final runsOut = cap.runsOutOn;
   return [
-    '${(s.fraction! * 100).floor()}% used · $left',
-    if (s.runsOutOn != null)
-      'At this rate it runs out on ${dayMonth(s.runsOutOn!)}',
+    '$share% used · ${left == 1 ? '1 day' : '$left days'} left',
+    if (runsOut != null) 'At this rate it runs out on ${dayMonth(runsOut)}',
     ?partial,
   ];
 }
@@ -54,23 +69,31 @@ WidgetSnapshot? homeSnapshot(
   SimPlan? plan,
   SignalOverview? signal,
   required DateTime now,
-}) => status.internet == LinkState.unknown
-    ? null
-    : WidgetSnapshot(
-        routerName: routerName,
-        online: status.internet != LinkState.down,
-        bars: bars,
-        dataLine: plan == null ? null : dataLines(plan, now).first,
-        data: dataWidgetLines(plan, now),
-        signal: signal == null
-            ? null
-            : signalLine(
-                bands: [for (final c in signal.active) shortBand(c.band)],
-                rsrp: double.tryParse(signal.rsrp ?? '')?.round(),
-                sinr: double.tryParse(signal.sinr ?? '')?.round(),
-              ),
-        at: now,
-      );
+}) {
+  final link = status.internet;
+  if (link == LinkState.unknown) return null;
+  String? radio;
+  if (signal != null) {
+    final names = signal.active.map((c) => shortBand(c.band)).toList();
+    int? whole(String? text) => double.tryParse(text ?? '')?.round();
+    radio = signalLine(
+      bands: names,
+      rsrp: whole(signal.rsrp),
+      sinr: whole(signal.sinr),
+    );
+  }
+  final summary = plan == null ? null : dataLines(plan, now);
+  final widgetTable = dataWidgetLines(plan, now);
+  return WidgetSnapshot(
+    routerName: routerName,
+    online: link != LinkState.down,
+    bars: bars,
+    dataLine: summary?.first,
+    data: widgetTable,
+    signal: radio,
+    at: now,
+  );
+}
 
 class HomeDataLine extends StatelessWidget {
   const HomeDataLine({
@@ -82,47 +105,43 @@ class HomeDataLine extends StatelessWidget {
 
   final SimPlan plan;
   final DateTime now;
-  final VoidCallback? onTap;
+  final void Function()? onTap;
+
+  Color _lead(KeystoneColors ks) {
+    final cap = capStatus(plan, now).limit;
+    if (cap == null || plan.used < cap) return ks.tx2;
+    return plan.kind == PlanKind.capped ? ks.bad : ks.warnTx;
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final ks = context.ks;
-    final lines = dataLines(plan, now);
-    final limit = capStatus(plan, now).limit;
-    final over = limit != null && plan.used >= limit;
-    final tone = !over
-        ? ks.tx2
-        : plan.kind == PlanKind.capped
-        ? ks.bad
-        : ks.warnTx;
+  Widget build(BuildContext ctx) {
+    final ks = ctx.ks;
+    final rows = dataLines(plan, now);
+    final accent = KeystoneType.secondary(ks.ac);
+    const figures = <FontFeature>[FontFeature.tabularFigures()];
     return Semantics(
       button: true,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: 44,
-            minWidth: double.infinity,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  lines.first,
-                  style: KeystoneType.body(tone).copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                for (final l in lines.skip(1))
-                  Text(l, style: KeystoneType.secondary(ks.warnTx)),
-                if (plan.kind == PlanKind.none)
-                  Text('Set your plan', style: KeystoneType.secondary(ks.ac)),
-              ],
-            ),
+        borderRadius: const BorderRadius.all(Radius.circular(12)),
+        child: Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.only(top: 6, bottom: 6),
+          alignment: Alignment.centerLeft,
+          child: ListBody(
+            children: [
+              Text(
+                rows.first,
+                style: KeystoneType.body(
+                  _lead(ks),
+                ).copyWith(fontFeatures: figures),
+              ),
+              for (final more in rows.skip(1))
+                Text(more, style: KeystoneType.secondary(ks.warnTx)),
+              if (plan.kind == PlanKind.none)
+                Text('Set your plan', style: accent),
+            ],
           ),
         ),
       ),

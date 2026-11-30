@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "id": "firewall",
+    "configs": {
+      "firewall": {
+        "allow-dns": {
+          ".type": "rule",
+          ".name": "allow-dns",
+          ".anonymous": false,
+          ".index": 0,
+          "src": "lan",
+          "dest_port": "53",
+          "proto": ["tcp", "udp"]
+        },
+        "cfg012345": {
+          ".type": "zone",
+          ".name": "cfg012345",
+          ".anonymous": true,
+          ".index": 1,
+          "network": ["lan", "wan"],
+          "input": "ACCEPT"
+        }
+      }
+    },
+    "status": { "rules": 2, "zones": 1 }
+  }
+}

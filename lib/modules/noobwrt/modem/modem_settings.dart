@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
 import 'modem_controls.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 Future<void> _run(
   BuildContext context,
@@ -226,6 +227,7 @@ class _SimSettingsState extends State<SimSettings> {
         ],
         if (roaming != null)
           KsSwitchRow(
+            leading: const Icon(LucideIcons.globe),
             title: 'Data roaming',
             value: roaming,
             busy: _busy,
@@ -233,6 +235,7 @@ class _SimSettingsState extends State<SimSettings> {
           ),
         if (apn != null)
           KsRow(
+            leading: const Icon(LucideIcons.settings2),
             title: 'APN',
             subtitle: apn.$1 && apn.$2.isNotEmpty ? apn.$2 : 'Automatic',
             onTap: _busy ? null : _apnSheet,

@@ -1,31 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/modules/log_viewer/models/log_entry.dart';
-import 'package:yet_another_luci_app/screens/router/logs_screen.dart';
+import 'package:keystone/core/model/module.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/screens/router/logs_screen.dart';
 
-LogEntry _e(int i, String msg, LogLevel level, {String tag = 'dnsmasq'}) =>
-    LogEntry(
-      index: i,
-      raw: '$tag: $msg',
-      timestamp: 'Mon Nov 23 10:0$i:00 2026',
-      tag: tag,
+LogLine _e(int i, String msg, String level, {String source = 'dnsmasq'}) =>
+    LogLine(
+      ts: 1800000000 + i,
       level: level,
-      message: msg,
+      source: source,
+      text: msg,
+      raw: const {},
     );
 
 Future<List<bool>> _pump(WidgetTester t, {String? problem}) async {
   final asked = <bool>[];
   await t.pumpWidget(
     MaterialApp(
-      theme: KeystoneTheme.buildLightTheme(),
+      theme: keystoneLight(),
       home: Scaffold(
         body: LogsView(
           kernel: false,
           entries: [
-            _e(1, 'DHCPACK to phone', LogLevel.info),
-            _e(2, 'link down', LogLevel.error, tag: 'netifd'),
-            _e(3, 'retrying', LogLevel.warning, tag: 'netifd'),
+            _e(1, 'DHCPACK to phone', 'info'),
+            _e(2, 'link down', 'err', source: 'netifd'),
+            _e(3, 'retrying', 'warn', source: 'netifd'),
           ],
           problem: problem,
           onKernel: asked.add,
@@ -60,6 +59,22 @@ void main() {
     expect(find.text('DHCPACK to phone'), findsNothing);
     expect(find.text('link down'), findsOneWidget);
     expect(find.text('retrying'), findsOneWidget);
+  });
+
+  testWidgets('says when there is nothing to show', (t) async {
+    await t.pumpWidget(
+      MaterialApp(
+        theme: keystoneLight(),
+        home: Scaffold(
+          body: LogsView(kernel: false, entries: const [], onKernel: (_) {}),
+        ),
+      ),
+    );
+    expect(find.text('The log is empty.'), findsOneWidget);
+    await _pump(t);
+    await t.enterText(find.byType(TextField), 'zzz');
+    await t.pumpAndSettle();
+    expect(find.text('Nothing matches.'), findsOneWidget);
   });
 
   testWidgets('switching to the kernel log asks for it', (t) async {

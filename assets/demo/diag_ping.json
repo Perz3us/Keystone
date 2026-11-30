@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "d1a9c001",
+  "data": {
+    "output": "PING 192.168.0.1 (192.168.0.1): 56 data bytes\n64 bytes from 192.168.0.1: seq=0 ttl=63 time=11.8 ms\n64 bytes from 192.168.0.1: seq=1 ttl=63 time=12.4 ms\n64 bytes from 192.168.0.1: seq=2 ttl=63 time=12.1 ms\n64 bytes from 192.168.0.1: seq=3 ttl=63 time=13.0 ms\n64 bytes from 192.168.0.1: seq=4 ttl=63 time=11.6 ms\n\n--- 192.168.0.1 ping statistics ---\n5 packets transmitted, 5 packets received, 0% packet loss\nround-trip min/avg/max = 11.6/12.1/13.0 ms\n",
+    "code": 0
+  }
+}

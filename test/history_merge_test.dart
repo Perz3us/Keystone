@@ -3,13 +3,13 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/helper_history.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/history_data.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/history_merge.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
+import 'package:keystone/modules/noobwrt/history/helper_history.dart';
+import 'package:keystone/modules/noobwrt/history/history_data.dart';
+import 'package:keystone/modules/noobwrt/history/history_merge.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
-class _FakeApp extends Fake implements AppState {}
+class _FakeApp extends Fake implements Ubus {}
 
 HistoryPoint _p(int s, {double? rsrp}) =>
     HistoryPoint(t: DateTime.fromMillisecondsSinceEpoch(s * 1000), rsrp: rsrp);

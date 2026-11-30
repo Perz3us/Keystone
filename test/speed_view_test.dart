@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/screens/speed/speed_test.dart';
-import 'package:yet_another_luci_app/screens/speed/speed_view.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/screens/speed/speed_test.dart';
+import 'package:keystone/screens/speed/speed_view.dart';
 
 Future<List<String>> _pump(
   WidgetTester t, {
@@ -18,7 +18,7 @@ Future<List<String>> _pump(
   addTearDown(t.view.reset);
   await t.pumpWidget(
     MaterialApp(
-      theme: KeystoneTheme.buildDarkTheme(),
+      theme: keystoneDark(),
       builder: (c, child) => MediaQuery(
         data: MediaQuery.of(
           c,

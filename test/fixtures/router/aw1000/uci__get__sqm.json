@@ -1,0 +1,27 @@
+{
+ "values": {
+  "eth1": {
+   ".anonymous": false,
+   ".type": "queue",
+   ".name": "eth1",
+   ".index": 0,
+   "enabled": "0",
+   "interface": "wwan0",
+   "download": "85000",
+   "upload": "10000",
+   "qdisc": "cake",
+   "script": "piece_of_cake.qos",
+   "qdisc_advanced": "0",
+   "ingress_ecn": "ECN",
+   "egress_ecn": "ECN",
+   "qdisc_really_really_advanced": "0",
+   "itarget": "auto",
+   "etarget": "auto",
+   "linklayer": "none",
+   "use_mq": "0",
+   "overhead": "0",
+   "debug_logging": "0",
+   "verbosity": "5"
+  }
+ }
+}

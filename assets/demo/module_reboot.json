@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "c7d3e2f1",
+  "data": {
+    "id": "reboot",
+    "configs": {},
+    "status": {
+      "board": "demo,router",
+      "model": "Demo Router",
+      "active": "1",
+      "other": "2",
+      "other_os": "OpenWrt 23.05.3",
+      "switching": true,
+      "power_off": true
+    }
+  }
+}

@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/datacap/data_plan.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/slow/slow_checks.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/slow/slow_screen.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/noobwrt/datacap/data_plan.dart';
+import 'package:keystone/modules/noobwrt/slow/slow_checks.dart';
+import 'package:keystone/modules/noobwrt/slow/slow_screen.dart';
 
 SimPlan plan(PlanKind kind, double usedGb) => SimPlan(
   sim: 'main',

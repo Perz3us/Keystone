@@ -1,0 +1,56 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "internet": {
+      "up": true,
+      "iface": "wan",
+      "device": "eth0.2",
+      "proto": "dhcp",
+      "ipv4": "192.168.10.2",
+      "ipv6": "fd00::2",
+      "gateway": "192.168.10.1",
+      "dns": ["192.168.10.1", "10.0.0.1"],
+      "uptime": 3600
+    },
+    "wan_bytes": { "rx": 123456789, "tx": 9876543 },
+    "modem": {
+      "operator": "Test Mobile",
+      "mcc": "310",
+      "mnc": "260",
+      "roaming": false,
+      "mode": "5g_nsa",
+      "signal_pct": 78.5,
+      "rsrp": -67.5,
+      "rsrq": -9.5,
+      "sinr": 18.25,
+      "rssi": -71.5,
+      "bands": ["n78", "n41"],
+      "connected": true,
+      "conn_time": 7200,
+      "ipv4": "10.0.0.5",
+      "apn": "internet",
+      "temp": 42.5
+    },
+    "devices": { "online": 3, "known": 5 },
+    "rates": { "down": 1024.5, "up": 256.25 },
+    "top": [
+      { "mac": "aa:bb:cc:dd:ee:01", "name": "Test phone", "down": 1200.5, "up": 300.25 },
+      { "mac": "aa:bb:cc:dd:ee:02", "name": "Test tablet", "down": 800.0, "up": 150.5 }
+    ],
+    "plan": {
+      "sim": "8901",
+      "plan": "capped",
+      "allowance_gb": 100,
+      "billing_day": 15,
+      "period_start": "2026-11-01",
+      "period_end": "2026-11-30",
+      "down": 12345678901,
+      "up": 2345678901
+    },
+    "system": { "uptime": 86400, "load": 0.25, "mem_used_pct": 42.5 },
+    "wifi": { "radios_up": 1, "radios": 2, "home_ssid": "TestHome" }
+  }
+}

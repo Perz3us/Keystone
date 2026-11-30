@@ -2,174 +2,8 @@
 
 import 'dart:io';
 
-class UrlParser {
-  static const int defaultHttpPort = 80;
-  static const int defaultHttpsPort = 443;
-
-  static ParsedUrl parse(String input) {
-    String cleanInput = input.trim();
-
-    while (cleanInput.endsWith('/')) {
-      cleanInput = cleanInput.substring(0, cleanInput.length - 1);
-    }
-
-    if (cleanInput.startsWith('http://') || cleanInput.startsWith('https://')) {
-      return _parseWithScheme(cleanInput);
-    }
-
-    return _parseWithoutScheme(cleanInput);
-  }
-
-  static ParsedUrl _parseWithScheme(String input) {
-    try {
-      final uri = Uri.parse(input);
-      final scheme = uri.scheme.toLowerCase();
-      final useHttps = scheme == 'https';
-
-      final String host = uri.host;
-      int? port = uri.hasPort ? uri.port : null;
-
-      port ??= useHttps ? defaultHttpsPort : defaultHttpPort;
-
-      return ParsedUrl(
-        host: host,
-        port: port,
-        useHttps: useHttps,
-        isValid: host.isNotEmpty,
-      );
-    } catch (e) {
-      return ParsedUrl(
-        host: '',
-        port: defaultHttpPort,
-        useHttps: false,
-        isValid: false,
-        error: 'Invalid URL format',
-      );
-    }
-  }
-
-  static ParsedUrl _parseWithoutScheme(String input) {
-    final parts = input.split(':');
-
-    if (parts.length == 1) {
-      return ParsedUrl(
-        host: parts[0],
-        port: defaultHttpPort,
-        useHttps: false,
-        isValid: _isValidHost(parts[0]),
-      );
-    } else if (parts.length == 2) {
-      final host = parts[0];
-      final portStr = parts[1];
-
-      final port = int.tryParse(portStr);
-      if (port == null || port < 1 || port > 65535) {
-        return ParsedUrl(
-          host: '',
-          port: defaultHttpPort,
-          useHttps: false,
-          isValid: false,
-          error: 'Invalid port number',
-        );
-      }
-
-      final useHttps = port == 443 || port == 8443;
-
-      return ParsedUrl(
-        host: host,
-        port: port,
-        useHttps: useHttps,
-        isValid: _isValidHost(host),
-      );
-    } else {
-      if (input.contains('[') && input.contains(']')) {
-        return _parseIPv6(input);
-      }
-
-      final parsedIp = InternetAddress.tryParse(input);
-      if (parsedIp != null && parsedIp.type == InternetAddressType.IPv6) {
-        return ParsedUrl(
-          host: '[$input]',
-          port: defaultHttpPort,
-          useHttps: false,
-          isValid: true,
-        );
-      }
-
-      return ParsedUrl(
-        host: '',
-        port: defaultHttpPort,
-        useHttps: false,
-        isValid: false,
-        error: 'Invalid address format',
-      );
-    }
-  }
-
-  static ParsedUrl _parseIPv6(String input) {
-    final match = RegExp(r'\[([^\]]+)\](?::(\d+))?').firstMatch(input);
-    if (match != null) {
-      final host = match.group(1)!;
-      final portStr = match.group(2);
-
-      int port = defaultHttpPort;
-      bool useHttps = false;
-
-      if (portStr != null) {
-        final parsedPort = int.tryParse(portStr);
-        if (parsedPort != null && parsedPort >= 1 && parsedPort <= 65535) {
-          port = parsedPort;
-          useHttps = port == 443 || port == 8443;
-        }
-      }
-
-      return ParsedUrl(
-        host: '[$host]',
-        port: port,
-        useHttps: useHttps,
-        isValid: true,
-      );
-    }
-
-    return ParsedUrl(
-      host: '',
-      port: defaultHttpPort,
-      useHttps: false,
-      isValid: false,
-      error: 'Invalid IPv6 address format',
-    );
-  }
-
-  static bool _isValidHost(String host) {
-    if (host.isEmpty) return false;
-    return InternetAddress.tryParse(host) != null ||
-        Uri.tryParse('http://$host')?.hasAuthority == true;
-  }
-
-  static String buildUrl(String host, int port, bool useHttps) {
-    final scheme = useHttps ? 'https' : 'http';
-
-    if ((useHttps && port == defaultHttpsPort) ||
-        (!useHttps && port == defaultHttpPort)) {
-      return '$scheme://$host';
-    }
-
-    if (host.startsWith('[') && host.endsWith(']')) {
-      return '$scheme://$host:$port';
-    }
-
-    return '$scheme://$host:$port';
-  }
-}
-
-class ParsedUrl {
-  final String host;
-  final int port;
-  final bool useHttps;
-  final bool isValid;
-  final String? error;
-
-  ParsedUrl({
+class RouterAddress {
+  const RouterAddress({
     required this.host,
     required this.port,
     required this.useHttps,
@@ -177,13 +11,101 @@ class ParsedUrl {
     this.error,
   });
 
-  String get displayUrl => UrlParser.buildUrl(host, port, useHttps);
+  const RouterAddress.rejected(String this.error)
+    : host = '',
+      port = 80,
+      useHttps = false,
+      isValid = false;
 
-  String get hostWithPort {
-    if ((useHttps && port == UrlParser.defaultHttpsPort) ||
-        (!useHttps && port == UrlParser.defaultHttpPort)) {
-      return host;
-    }
-    return '$host:$port';
+  final String host;
+  final int port;
+  final bool useHttps;
+  final bool isValid;
+  final String? error;
+
+  String get hostWithPort =>
+      port == (useHttps ? 443 : 80) ? host : '$host:$port';
+}
+
+final _bracketedV6 = RegExp(r'\[([^\]]+)\](?::(\d+))?');
+
+int? _validPort(String text) {
+  final n = int.tryParse(text);
+  return n != null && n > 0 && n < 65536 ? n : null;
+}
+
+bool _looksSecure(int port) => port == 443 || port == 8443;
+
+bool _plausibleHost(String host) =>
+    host.isNotEmpty &&
+    (InternetAddress.tryParse(host) != null ||
+        Uri.tryParse('http://$host')?.hasAuthority == true);
+
+RouterAddress parseRouterAddress(String input) {
+  final text = input.trim().replaceFirst(RegExp(r'/+$'), '');
+  final lower = text.toLowerCase();
+  if (lower.startsWith('http://') || lower.startsWith('https://')) {
+    return _fromUrl(text);
   }
+  final parts = text.split(':');
+  if (parts.length == 1) {
+    return RouterAddress(
+      host: text,
+      port: 80,
+      useHttps: false,
+      isValid: _plausibleHost(text),
+    );
+  }
+  if (parts.length == 2) {
+    final port = _validPort(parts[1]);
+    if (port == null) {
+      return const RouterAddress.rejected('That port number isn’t valid.');
+    }
+    return RouterAddress(
+      host: parts[0],
+      port: port,
+      useHttps: _looksSecure(port),
+      isValid: _plausibleHost(parts[0]),
+    );
+  }
+  if (text.contains('[') && text.contains(']')) return _fromBracketed(text);
+  if (InternetAddress.tryParse(text)?.type == InternetAddressType.IPv6) {
+    return RouterAddress(
+      host: '[$text]',
+      port: 80,
+      useHttps: false,
+      isValid: true,
+    );
+  }
+  return const RouterAddress.rejected('That address doesn’t look right.');
+}
+
+RouterAddress _fromUrl(String text) {
+  final Uri uri;
+  try {
+    uri = Uri.parse(text);
+  } on FormatException {
+    return const RouterAddress.rejected('That web address isn’t valid.');
+  }
+  final secure = uri.scheme.toLowerCase() == 'https';
+  return RouterAddress(
+    host: uri.host,
+    port: uri.hasPort ? uri.port : (secure ? 443 : 80),
+    useHttps: secure,
+    isValid: uri.host.isNotEmpty,
+  );
+}
+
+RouterAddress _fromBracketed(String text) {
+  final m = _bracketedV6.firstMatch(text);
+  if (m == null) {
+    return const RouterAddress.rejected('That IPv6 address isn’t valid.');
+  }
+  final port = m.group(2) == null ? null : _validPort(m.group(2)!);
+  return RouterAddress(
+    host: '[${m.group(1)}]',
+    port: port ?? 80,
+    useHttps: port != null && _looksSecure(port),
+    isValid: true,
+  );
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/services_system/models/services_system_info.dart';
-import 'package:yet_another_luci_app/modules/services_system/screens/services_system_screen.dart';
+import 'package:keystone/modules/services_system/services_models.dart';
+import 'package:keystone/modules/services_system/screens/services_system_screen.dart';
 
 void main() {
   test('common schedules read as words', () {
@@ -23,31 +23,21 @@ void main() {
   test('a service line says if it runs and starts by itself', () {
     expect(
       serviceLine(
-        const InitScript(
-          name: 'dnsmasq',
-          isEnabled: true,
-          isRunning: true,
-          startPriority: 19,
-        ),
+        const RouterService(name: 'dnsmasq', enabled: true, running: true),
       ),
       'Running · starts with the router',
     );
     expect(
       serviceLine(
-        const InitScript(
-          name: 'x',
-          isEnabled: false,
-          isRunning: false,
-          startPriority: 99,
-        ),
+        const RouterService(name: 'x', enabled: false, running: false),
       ),
       "Stopped · doesn't start by itself",
     );
   });
 
   test('a cron line keeps its on/off mark', () {
-    final j = CronJob.fromCronLine('# 0 4 * * * wifi reload');
-    expect(j.isCommented, isTrue);
-    expect(j.copyWith(isCommented: false).rawLine, '0 4 * * * wifi reload');
+    final j = CronLine.parse('# 0 4 * * * wifi reload');
+    expect(j.off, isTrue);
+    expect(j.turned(true).line, '0 4 * * * wifi reload');
   });
 }

@@ -1,0 +1,39 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "mac": "aa:bb:cc:dd:ee:01",
+    "ipv4": "192.168.10.21",
+    "ipv6": ["fd00::21"],
+    "name": "Test phone",
+    "hostname": "test-phone",
+    "online": true,
+    "conn": "wifi",
+    "ssid": "TestHome",
+    "iface": "phy0-ap0",
+    "band": "5g",
+    "signal": -52.5,
+    "noise": -91.0,
+    "rx_rate": 866000,
+    "tx_rate": 780000,
+    "connected": 3600,
+    "bytes": { "rx": 12345678, "tx": 2345678 },
+    "rates": { "down": 512.25, "up": 128.5 },
+    "lease": { "expires": 1800000000, "static": false, "static_name": "" },
+    "paused": false,
+    "banned": false,
+    "last_seen": 1799999999,
+    "vendor_oui": "aa:bb:cc",
+    "usage": {
+      "period_start": "2026-11-01",
+      "down": 987654321,
+      "up": 12345678,
+      "days": [
+        { "date": "2026-11-25", "down": 12345678, "up": 1234567 },
+        { "date": "2026-11-26", "down": 22345678, "up": 2234567 }
+      ]
+    }
+  }
+}

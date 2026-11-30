@@ -1,0 +1,4 @@
+{
+ "code": 0,
+ "stdout": "{\"columns\":[\"mac\",\"rx_bytes\",\"tx_bytes\"],\"data\":[[\"aa:bb:cc:dd:ee:01\",5,7],[\"AA:BB:CC:DD:EE:01\",1,1]]}"
+}

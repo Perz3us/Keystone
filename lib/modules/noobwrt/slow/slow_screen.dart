@@ -2,13 +2,15 @@
 
 import 'dart:io';
 
-import 'package:yet_another_luci_app/screens/stats/wan_usage.dart';
+import 'package:keystone/core/model/devices.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/screens/devices/device_client.dart';
+import 'package:keystone/screens/stats/wan_usage.dart';
 import '../devices_usage/device_usage_client.dart';
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/screens/devices/device_screen.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/screens/devices/device_screen.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
 import '../datacap/data_plan_client.dart';
 import '../history/helper_history.dart';
@@ -31,14 +33,14 @@ const _names = {
 void _open(BuildContext c, Widget w) =>
     Navigator.of(c).push(MaterialPageRoute<void>(builder: (_) => w));
 
-Map<SlowCause, SlowCheck> routerSlowChecks(AppState app) {
+Map<SlowCause, SlowCheck> routerSlowChecks(Ubus bus, DevicesData? devices) {
   final now = DateTime.now();
-  final recent = HelperHistory(app).load(
+  final recent = HelperHistory(bus).load(
     now.subtract(const Duration(hours: 1)),
     now.add(const Duration(hours: 1)),
   );
   Future<Map<String, dynamic>?> global(String config) async {
-    final s = await noobUciSections(app, config);
+    final s = await noobUciSections(bus, config);
     return s.where((x) => x['.type'] == 'global').firstOrNull;
   }
 
@@ -68,14 +70,15 @@ Map<SlowCause, SlowCheck> routerSlowChecks(AppState app) {
           if (i.name.startsWith('wlan'))
             for (final a in i.addresses) a.address,
       };
-      final me = app.clients
-          .where((c) => mine.contains(c.ipAddress))
+      final me = devices?.devices
+          .where((d) => mine.contains(d.ipv4))
           .firstOrNull;
-      if (me?.signalDbm == null) throw StateError('phone not found');
-      return phoneWifiFinding(me!.signalDbm);
+      final signal = me?.signal;
+      if (signal == null) throw StateError('phone not found');
+      return phoneWifiFinding(signal.round());
     },
     SlowCause.heavyDevice: () async {
-      final r = await noobCall(app, 'luci.bandix', 'getStatus');
+      final r = await noobCall(bus, 'luci.bandix', 'getStatus');
       final rows = [
         for (final d in r['d'] is List ? r['d'] as List : const [])
           if (d is Map && d['mac'] != null)
@@ -89,14 +92,14 @@ Map<SlowCause, SlowCheck> routerSlowChecks(AppState app) {
       rows.sort((a, b) => b.$2.compareTo(a.$2));
       final total = rows.fold(0.0, (s, r) => s + r.$2);
       final top = rows.first;
-      final c = app.clients
-          .where((c) => c.macAddress.toLowerCase() == top.$1)
+      final d = devices?.devices
+          .where((d) => macKey(d.mac) == macKey(top.$1))
           .firstOrNull;
       final month = await DeviceUsageClient.of(
-        app,
+        bus,
       ).usage().then((u) => u?.of(top.$1), onError: (_) => null);
       final f = heavyDeviceFinding(
-        name: c?.displayName ?? top.$1,
+        name: d == null ? top.$1 : nameOf(d),
         mac: top.$1,
         deviceBps: top.$2,
         totalBps: total,
@@ -131,12 +134,12 @@ Map<SlowCause, SlowCheck> routerSlowChecks(AppState app) {
       return null;
     },
     SlowCause.fairUse: () async {
-      final d = await DataPlanClient.of(app).load();
+      final d = await DataPlanClient.of(bus).load();
       if (d == null) throw StateError('no data plan');
       return fairUseFinding(d.active);
     },
     SlowCause.sqm: () async {
-      final queues = await noobUciSections(app, 'sqm');
+      final queues = await noobUciSections(bus, 'sqm');
       for (final q in queues) {
         if (q['enabled'] == '1') {
           return sqmFinding(

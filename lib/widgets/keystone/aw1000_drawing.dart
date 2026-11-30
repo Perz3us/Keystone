@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/models/router_lights.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/screens/router/router_lights.dart';
 
 class Aw1000Drawing extends StatelessWidget {
   const Aw1000Drawing({

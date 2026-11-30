@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/history_analysis.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/history_data.dart';
+import 'package:keystone/modules/noobwrt/history/history_analysis.dart';
+import 'package:keystone/modules/noobwrt/history/history_data.dart';
 
 final _t0 = DateTime(2026, 1, 1);
 

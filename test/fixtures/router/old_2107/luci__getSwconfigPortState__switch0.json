@@ -1,0 +1,16 @@
+{
+ "result": [
+  {
+   "port": 0,
+   "link": true,
+   "speed": 1000,
+   "duplex": true
+  },
+  {
+   "port": 1,
+   "link": false,
+   "speed": 0,
+   "duplex": false
+  }
+ ]
+}

@@ -1,16 +1,13 @@
-// Copyright (C) 2026 @nightcodex7
+// Copyright (C) 2026 The Keystone authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pluginManagement {
-    val flutterSdkPath = run {
-        val properties = java.util.Properties()
-        file("local.properties").inputStream().use { properties.load(it) }
-        val flutterSdkPath = properties.getProperty("flutter.sdk")
-        require(flutterSdkPath != null) { "flutter.sdk not set in local.properties" }
-        flutterSdkPath
-    }
+    val flutterSdk = java.util.Properties()
+        .apply { file("local.properties").reader().use { load(it) } }
+        .getProperty("flutter.sdk")
+    require(flutterSdk != null) { "flutter.sdk is missing from local.properties" }
 
-    includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
+    includeBuild("$flutterSdk/packages/flutter_tools/gradle")
 
     repositories {
         google()

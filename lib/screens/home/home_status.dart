@@ -14,52 +14,36 @@ class HomeStatus {
     this.unreachable = false,
   });
 
-  final String headline;
-  final String detail;
-  final LinkState internet;
-  final String internetLine;
-  final int devices;
-  final String? tip;
-  final HomeAction? action;
-
-  final bool unreachable;
-
   factory HomeStatus.from({
-    required List<dynamic>? interfaces,
+    required bool? online,
+    int? uptime,
     int? signalPercent,
     String? operatorName,
     String? mode,
-    bool? modemConnected,
     required int devices,
-    bool loading = false,
+    bool failed = false,
     String? address,
   }) {
-    if (interfaces == null && loading) {
-      return HomeStatus(
-        headline: 'Checking your network…',
-        detail: address == null
-            ? 'Talking to your router.'
-            : 'Talking to the router at $address.',
-        internet: LinkState.unknown,
-        internetLine: 'Checking',
-        devices: devices,
-      );
+    if (online == null) {
+      return failed
+          ? HomeStatus(
+              headline: "Can't reach your router.",
+              detail: "This phone isn't talking to your router right now.",
+              internet: LinkState.unknown,
+              internetLine: 'Unknown',
+              devices: devices,
+              unreachable: true,
+            )
+          : HomeStatus(
+              headline: 'Checking your network…',
+              detail: address == null
+                  ? 'Talking to your router.'
+                  : 'Talking to the router at $address.',
+              internet: LinkState.unknown,
+              internetLine: 'Checking',
+              devices: devices,
+            );
     }
-    if (interfaces == null) {
-      return HomeStatus(
-        headline: "Can't reach your router.",
-        detail: "This phone isn't talking to your router right now.",
-        internet: LinkState.unknown,
-        internetLine: 'Unknown',
-        devices: devices,
-        unreachable: true,
-      );
-    }
-
-    final wan = interfaces.whereType<Map>().where(_isDefaultRoute).firstOrNull;
-    final online = wan != null || modemConnected == true;
-    final signal = signalPercent == null ? null : 'Signal $signalPercent%';
-
     if (!online) {
       return HomeStatus(
         headline: 'The internet is down.',
@@ -67,7 +51,7 @@ class HomeStatus {
         internet: LinkState.down,
         internetLine: 'Not connected',
         devices: devices,
-        action: signalPercent != null ? HomeAction.openModem : null,
+        action: signalPercent == null ? null : HomeAction.openModem,
       );
     }
     if (signalPercent != null && signalPercent < 25) {
@@ -75,58 +59,56 @@ class HomeStatus {
         headline: 'The mobile signal is weak.',
         detail: 'Things may feel slow. Your Wi-Fi and devices are fine.',
         internet: LinkState.weak,
-        internetLine: signal!,
+        internetLine: 'Signal $signalPercent%',
         devices: devices,
         tip: 'Moving the router near a window often helps.',
         action: HomeAction.findSpot,
       );
     }
-
-    final uptime = (wan?['uptime'] as num?)?.toInt() ?? 0;
+    final since = uptime != null && uptime > 0
+        ? 'Online for ${onlineFor(uptime)}'
+        : 'Online';
     final network = [
       operatorName,
       mode,
-    ].whereType<String>().where((w) => w.isNotEmpty).join(' ');
-    final since = uptime > 0 ? 'Online for ${onlineFor(uptime)}' : 'Online';
+    ].whereType<String>().where((s) => s.isNotEmpty).join(' ');
     return HomeStatus(
       headline: "Everything's working.",
       detail: network.isEmpty ? '$since.' : '$since on $network.',
       internet: LinkState.ok,
-      internetLine: signal ?? 'Connected',
+      internetLine: signalPercent == null
+          ? 'Connected'
+          : 'Signal $signalPercent%',
       devices: devices,
     );
   }
 
-  static bool _isDefaultRoute(Map i) {
-    if (i['up'] != true) return false;
-    final routes = i['route'];
-    return routes is List &&
-        routes.whereType<Map>().any(
-          (r) =>
-              (r['target'] == '0.0.0.0' || r['target'] == '::') &&
-              '${r['mask']}' == '0',
-        );
-  }
+  final String headline;
+  final String detail;
+  final LinkState internet;
+  final String internetLine;
+  final int devices;
+  final String? tip;
+  final HomeAction? action;
+  final bool unreachable;
+
+  HomeStatus withNote(String note) => HomeStatus(
+    headline: headline,
+    detail: '$detail $note',
+    internet: internet,
+    internetLine: internetLine,
+    devices: devices,
+    tip: tip,
+    action: action,
+    unreachable: unreachable,
+  );
 }
 
 String onlineFor(int seconds) {
-  String n(int v, String unit) => '$v $unit${v == 1 ? '' : 's'}';
-  final d = Duration(seconds: seconds);
-  if (d.inDays > 0) return n(d.inDays, 'day');
-  if (d.inHours > 0) return n(d.inHours, 'hour');
-  if (d.inMinutes > 0) return n(d.inMinutes, 'minute');
+  const units = [(86400, 'day'), (3600, 'hour'), (60, 'minute')];
+  for (final (size, name) in units) {
+    final count = seconds ~/ size;
+    if (count > 0) return count == 1 ? '1 $name' : '$count ${name}s';
+  }
   return 'less than a minute';
 }
-
-bool homeStillLoading({
-  required bool fetching,
-  required bool hasDump,
-  required bool failed,
-}) => fetching || (!hasDump && !failed);
-
-bool homeShouldPoll({
-  required bool tabActive,
-  required bool onTop,
-  required bool foreground,
-  required bool rebooting,
-}) => tabActive && onTop && foreground && !rebooting;

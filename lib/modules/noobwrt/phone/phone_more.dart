@@ -3,12 +3,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
 import '../noob_rpc.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 final _numberRe = RegExp(r'^\+?[0-9]{3,20}$');
 final _timeRe = RegExp(r'^([01]?[0-9]|2[0-3]):[0-5][0-9]$');
@@ -28,13 +28,20 @@ String phoneError(Object e) {
   };
 }
 
+Future<Map<String, dynamic>> phoneWrite(
+  WidgetRef ref,
+  String obj,
+  String method, [
+  Map<String, dynamic>? p,
+]) => noobWrite(ref, (bus) => phoneDo(bus, obj, method, p));
+
 Future<Map<String, dynamic>> phoneDo(
-  AppState app,
+  Ubus bus,
   String obj,
   String method, [
   Map<String, dynamic>? p,
 ]) async {
-  final r = await noobCall(app, obj, method, p);
+  final r = await noobCall(bus, obj, method, p);
   if (r['result'] == false || r['ok'] == false) {
     throw NoobRpcError(r['error']?.toString() ?? 'Failed');
   }
@@ -42,20 +49,27 @@ Future<Map<String, dynamic>> phoneDo(
 }
 
 Future<void> _uciWrite(
-  AppState app,
+  WidgetRef ref,
   String config,
   String method,
   Map<String, dynamic> p,
-) async {
-  await noobCall(app, 'uci', method, {'config': config, ...p});
-  await noobUciCommit(app, config);
-}
+) => noobWrite(ref, (bus) async {
+  await noobCall(bus, 'uci', method, {'config': config, ...p});
+  await noobUciCommit(bus, config);
+});
+
+Future<void> _setWrite(
+  WidgetRef ref,
+  String config,
+  String section,
+  Map<String, String> values,
+) => noobWrite(ref, (bus) => noobUciSet(bus, config, section, values));
 
 Future<Map<String, Map<String, dynamic>>> _uciByName(
-  AppState app,
+  Ubus bus,
   String config,
 ) async {
-  final list = await noobUciSections(app, config);
+  final list = await noobUciSections(bus, config);
   return {for (final s in list) s['.name'].toString(): s};
 }
 
@@ -75,7 +89,7 @@ class BlockedNumbersPage extends ConsumerStatefulWidget {
 }
 
 class _BlockedState extends ConsumerState<BlockedNumbersPage> {
-  AppState get _app => ref.read(appStateProvider);
+  Ubus get _bus => noobBus(ref);
   bool _hidden = false;
   List<Map<String, dynamic>>? _blocks;
 
@@ -87,7 +101,7 @@ class _BlockedState extends ConsumerState<BlockedNumbersPage> {
 
   Future<void> _load() async {
     try {
-      final all = await noobUciSections(_app, 'fxs');
+      final all = await noobUciSections(_bus, 'fxs');
       if (!mounted) return;
       setState(() {
         _hidden = all.any(
@@ -110,7 +124,7 @@ class _BlockedState extends ConsumerState<BlockedNumbersPage> {
     );
     if (r == null) return;
     try {
-      await phoneDo(_app, 'fxs', 'add_number', {
+      await phoneWrite(ref, 'fxs', 'add_number', {
         'kind': 'block',
         'name': r.$1,
         'number': r.$2,
@@ -133,7 +147,7 @@ class _BlockedState extends ConsumerState<BlockedNumbersPage> {
       return;
     }
     try {
-      await _uciWrite(_app, 'fxs', 'delete', {'section': b['.name']});
+      await _uciWrite(ref, 'fxs', 'delete', {'section': b['.name']});
     } catch (e) {
       if (mounted) ksSay(context, phoneError(e));
     }
@@ -157,7 +171,7 @@ class _BlockedState extends ConsumerState<BlockedNumbersPage> {
             value: _hidden,
             onChanged: (v) async {
               try {
-                await noobUciSet(_app, 'fxs', 'main', {
+                await _setWrite(ref, 'fxs', 'main', {
                   'block_private': v ? '1' : '0',
                 });
               } catch (e) {
@@ -173,12 +187,13 @@ class _BlockedState extends ConsumerState<BlockedNumbersPage> {
           if (blocks.isEmpty) const KsNote('No blocked numbers.'),
           for (final b in blocks)
             KsRow(
+              leading: const Icon(LucideIcons.ban),
               title: _str(b['name']) ?? b['number'].toString(),
               subtitle: _str(b['name']) == null ? null : b['number'].toString(),
               chevron: false,
               trailing: IconButton(
                 tooltip: 'Unblock',
-                icon: Icon(Icons.close_rounded, color: context.ks.mu),
+                icon: Icon(LucideIcons.x, color: context.ks.mu),
                 onPressed: () => _remove(b),
               ),
             ),
@@ -241,7 +256,7 @@ class QuietHoursPage extends ConsumerStatefulWidget {
 }
 
 class _QuietState extends ConsumerState<QuietHoursPage> {
-  AppState get _app => ref.read(appStateProvider);
+  Ubus get _bus => noobBus(ref);
   Map<String, dynamic>? _st;
   List<Map<String, dynamic>> _windows = const [];
 
@@ -253,8 +268,8 @@ class _QuietState extends ConsumerState<QuietHoursPage> {
 
   Future<void> _load() async {
     try {
-      final st = await noobCall(_app, 'fxs', 'quiet_status');
-      final all = await noobUciSections(_app, 'fxs');
+      final st = await noobCall(_bus, 'fxs', 'quiet_status');
+      final all = await noobUciSections(_bus, 'fxs');
       if (!mounted) return;
       setState(() {
         _st = st;
@@ -270,7 +285,7 @@ class _QuietState extends ConsumerState<QuietHoursPage> {
 
   Future<void> _quiet(int minutes) async {
     try {
-      await phoneDo(_app, 'fxs', 'quiet_set', {'minutes': minutes});
+      await phoneWrite(ref, 'fxs', 'quiet_set', {'minutes': minutes});
       if (mounted) {
         ksSay(context, minutes == 0 ? 'The phone rings again.' : 'Quiet on.');
       }
@@ -349,6 +364,7 @@ class _QuietState extends ConsumerState<QuietHoursPage> {
             ),
           for (final w in _windows)
             KsRow(
+              leading: const Icon(LucideIcons.moon),
               title: _str(w['name']) ?? 'Quiet window',
               subtitle: _windowLine(w),
               onTap: () => _edit(w),
@@ -411,12 +427,11 @@ class _WindowFormState extends ConsumerState<_WindowForm> {
       'mode': _mode,
       'action': _action,
     };
-    final app = ref.read(appStateProvider);
     try {
       if (widget.window == null) {
-        await _uciWrite(app, 'fxs', 'add', {'type': 'quiet', 'values': values});
+        await _uciWrite(ref, 'fxs', 'add', {'type': 'quiet', 'values': values});
       } else {
-        await _uciWrite(app, 'fxs', 'set', {
+        await _uciWrite(ref, 'fxs', 'set', {
           'section': widget.window!['.name'],
           'values': values,
         });
@@ -441,7 +456,7 @@ class _WindowFormState extends ConsumerState<_WindowForm> {
       return;
     }
     try {
-      await _uciWrite(ref.read(appStateProvider), 'fxs', 'delete', {
+      await _uciWrite(ref, 'fxs', 'delete', {
         'section': widget.window!['.name'],
       });
       if (mounted) Navigator.pop(context, true);
@@ -475,7 +490,6 @@ class _WindowFormState extends ConsumerState<_WindowForm> {
           for (final d in _days)
             KsChip(
               d.$2,
-              many: true,
               selected: _on.contains(d.$1),
               onTap: () => setState(
                 () => _on.contains(d.$1) ? _on.remove(d.$1) : _on.add(d.$1),
@@ -539,7 +553,7 @@ class CallForwardingPage extends ConsumerStatefulWidget {
 }
 
 class _ForwardState extends ConsumerState<CallForwardingPage> {
-  AppState get _app => ref.read(appStateProvider);
+  Ubus get _bus => noobBus(ref);
   final Map<String, String> _now = {};
 
   @override
@@ -553,7 +567,7 @@ class _ForwardState extends ConsumerState<CallForwardingPage> {
       if (mounted) setState(() => _now[r.$1] = 'Checking…');
       String line;
       try {
-        final res = await phoneDo(_app, 'fxs', 'forward_get', {'reason': r.$1});
+        final res = await phoneDo(_bus, 'fxs', 'forward_get', {'reason': r.$1});
         line = _str(res['text']) ?? 'Off';
       } catch (e) {
         line = phoneError(e);
@@ -611,7 +625,7 @@ class _ForwardSheetState extends ConsumerState<_ForwardSheet> {
       _error = null;
     });
     try {
-      await phoneDo(ref.read(appStateProvider), 'fxs', 'forward_set', {
+      await phoneWrite(ref, 'fxs', 'forward_set', {
         'reason': widget.reason,
         'number': number,
         'seconds': widget.reason == 'noanswer' && number.isNotEmpty
@@ -708,8 +722,8 @@ class _UssdState extends ConsumerState<UssdPage> {
     }
     setState(() => _busy = true);
     try {
-      final r = await phoneDo(
-        ref.read(appStateProvider),
+      final r = await phoneWrite(
+        ref,
         'fxs',
         'ussd',
         reply ? {'reply': v} : {'code': v},
@@ -734,7 +748,7 @@ class _UssdState extends ConsumerState<UssdPage> {
 
   Future<void> _end() async {
     try {
-      await noobCall(ref.read(appStateProvider), 'fxs', 'ussd_end');
+      await phoneWrite(ref, 'fxs', 'ussd_end');
     } catch (_) {}
     if (mounted) setState(() => _more = false);
   }
@@ -790,7 +804,7 @@ class RecordingsPage extends ConsumerStatefulWidget {
 }
 
 class _RecState extends ConsumerState<RecordingsPage> {
-  AppState get _app => ref.read(appStateProvider);
+  Ubus get _bus => noobBus(ref);
   Map<String, dynamic>? _st;
   String _mode = 'off';
 
@@ -802,8 +816,8 @@ class _RecState extends ConsumerState<RecordingsPage> {
 
   Future<void> _load() async {
     try {
-      final st = await noobCall(_app, 'fxs', 'rec_status');
-      final main = (await _uciByName(_app, 'fxs'))['main'];
+      final st = await noobCall(_bus, 'fxs', 'rec_status');
+      final main = (await _uciByName(_bus, 'fxs'))['main'];
       if (!mounted) return;
       setState(() {
         _st = st;
@@ -816,7 +830,7 @@ class _RecState extends ConsumerState<RecordingsPage> {
 
   Future<void> _setMode(String v) async {
     try {
-      await noobUciSet(_app, 'fxs', 'main', {'rec_mode': v});
+      await _setWrite(ref, 'fxs', 'main', {'rec_mode': v});
     } catch (e) {
       if (mounted) ksSay(context, phoneError(e));
     }
@@ -825,7 +839,7 @@ class _RecState extends ConsumerState<RecordingsPage> {
 
   Future<void> _file(String method, Map<String, dynamic> p, String done) async {
     try {
-      await phoneDo(_app, 'fxs', method, p);
+      await phoneWrite(ref, 'fxs', method, p);
       if (mounted) ksSay(context, done);
     } catch (e) {
       if (mounted) ksSay(context, phoneError(e));
@@ -893,7 +907,7 @@ class _RecState extends ConsumerState<RecordingsPage> {
               trailing: PopupMenuButton<String>(
                 tooltip: 'More',
                 color: context.ks.sheet,
-                icon: Icon(Icons.more_horiz_rounded, color: context.ks.mu),
+                icon: Icon(LucideIcons.ellipsis, color: context.ks.mu),
                 onSelected: (a) async {
                   final name = f['name'].toString();
                   if (a == 'keep') {
@@ -934,7 +948,7 @@ class LineSettingsPage extends ConsumerStatefulWidget {
 }
 
 class _LineSettingsState extends ConsumerState<LineSettingsPage> {
-  AppState get _app => ref.read(appStateProvider);
+  Ubus get _bus => noobBus(ref);
   final _form = GlobalKey<FormState>();
   Map<String, String> _was = const {};
   final Map<String, String> _now = {};
@@ -954,10 +968,10 @@ class _LineSettingsState extends ConsumerState<LineSettingsPage> {
 
   Future<void> _load() async {
     try {
-      final main = (await _uciByName(_app, 'fxs'))['main'] ?? const {};
+      final main = (await _uciByName(_bus, 'fxs'))['main'] ?? const {};
       Map<String, dynamic>? sip;
       try {
-        sip = await noobCall(_app, 'modem-sip', 'settings');
+        sip = await noobCall(_bus, 'modem-sip', 'settings');
       } catch (_) {}
       if (!mounted) return;
       setState(() {
@@ -999,7 +1013,7 @@ class _LineSettingsState extends ConsumerState<LineSettingsPage> {
           if (_was[e.key] != e.value) e.key: e.value,
       };
       if (changed.isNotEmpty) {
-        await noobUciSet(_app, 'fxs', 'main', changed);
+        await _setWrite(ref, 'fxs', 'main', changed);
       }
       final sip = _sip;
       if (sip != null) {
@@ -1010,7 +1024,7 @@ class _LineSettingsState extends ConsumerState<LineSettingsPage> {
             a != sip['rtp_from'] ||
             b != sip['rtp_to'] ||
             _sipHd != (sip['hd'] == true)) {
-          await phoneDo(_app, 'modem-sip', 'set_settings', {
+          await phoneWrite(ref, 'modem-sip', 'set_settings', {
             'port': p,
             'rtp_from': a,
             'rtp_to': b,
@@ -1150,7 +1164,7 @@ class MissedCallAlertsPage extends ConsumerStatefulWidget {
 }
 
 class _AlertsState extends ConsumerState<MissedCallAlertsPage> {
-  AppState get _app => ref.read(appStateProvider);
+  Ubus get _bus => noobBus(ref);
   final _form = GlobalKey<FormState>();
   final _c = {for (final k in _alertKeys.skip(2)) k: TextEditingController()};
   Map<String, String> _was = const {};
@@ -1168,10 +1182,10 @@ class _AlertsState extends ConsumerState<MissedCallAlertsPage> {
 
   Future<void> _load() async {
     try {
-      final n = (await _uciByName(_app, 'aw1000_voice'))['notify'] ?? const {};
+      final n = (await _uciByName(_bus, 'aw1000_voice'))['notify'] ?? const {};
       Map<String, dynamic> st = const {};
       try {
-        st = await noobCall(_app, 'aw1000-voice', 'notify_status');
+        st = await noobCall(_bus, 'aw1000-voice', 'notify_status');
       } catch (_) {}
       if (!mounted) return;
       setState(() {
@@ -1205,7 +1219,7 @@ class _AlertsState extends ConsumerState<MissedCallAlertsPage> {
       changed['events'] = 'missed';
     }
     if (changed.isNotEmpty) {
-      await noobUciSet(_app, 'aw1000_voice', 'notify', changed);
+      await _setWrite(ref, 'aw1000_voice', 'notify', changed);
     }
     _was = _values;
     return true;
@@ -1229,7 +1243,7 @@ class _AlertsState extends ConsumerState<MissedCallAlertsPage> {
     setState(() => _busy = true);
     try {
       if (await _store()) {
-        await phoneDo(_app, 'aw1000-voice', 'notify_test');
+        await phoneWrite(ref, 'aw1000-voice', 'notify_test');
         if (mounted) ksSay(context, 'Test sent. Check your phone.');
       }
     } catch (e) {
@@ -1315,10 +1329,10 @@ class _AlertsState extends ConsumerState<MissedCallAlertsPage> {
   );
 }
 
-Future<void> showSipQr(BuildContext context, AppState app, String phone) async {
+Future<void> showSipQr(BuildContext context, Ubus bus, String phone) async {
   Map<String, dynamic> r;
   try {
-    r = await noobCall(app, 'fxs', 'sip_qr', {'phone': phone});
+    r = await noobCall(bus, 'fxs', 'sip_qr', {'phone': phone});
   } catch (e) {
     if (context.mounted) ksSay(context, phoneError(e));
     return;

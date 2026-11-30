@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "error": {
+    "code": "not_found",
+    "message": "No such device"
+  }
+}

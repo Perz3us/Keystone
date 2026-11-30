@@ -1,0 +1,34 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "id": "quantum",
+    "configs": {
+      "firewall": {
+        "allow-dns": {
+          ".type": "rule",
+          ".name": "allow-dns",
+          ".anonymous": 0,
+          ".index": "0",
+          "src": "lan",
+          "proto": ["tcp", 5, null],
+          "dest_port": 53,
+          "dropped": {}
+        },
+        "cfg012345": {
+          ".type": "zone",
+          ".name": 5,
+          ".anonymous": "true",
+          ".index": null,
+          "network": "lan"
+        },
+        "broken": 7
+      },
+      "not-a-map": 5,
+      "empty": {}
+    },
+    "status": { "rules": "2", "zones": null }
+  }
+}

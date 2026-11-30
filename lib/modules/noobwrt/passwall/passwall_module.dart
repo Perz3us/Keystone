@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-import '../../core/luci_module.dart';
 import '../noob_rpc.dart';
 import 'passwall_view.dart';
 
@@ -24,39 +23,6 @@ class PasswallKind {
   );
   static const v1 = PasswallKind._('passwall', 'Passwall', 'noobwrt_passwall');
   static const all = [v2, v1];
-}
-
-class PasswallModule extends LuciModule {
-  PasswallModule([this.kind = PasswallKind.v2]);
-  final PasswallKind kind;
-
-  @override
-  String get id => kind.moduleId;
-
-  @override
-  Set<String> get requiredConfigs => {kind.config};
-
-  @override
-  String get name => kind.title;
-
-  @override
-  String get description => 'Proxy on or off, nodes, add from a link';
-
-  @override
-  IconData get icon => Icons.vpn_lock_outlined;
-
-  @override
-  IconData get selectedIcon => Icons.vpn_lock;
-
-  @override
-  LuciModuleCategory get category => LuciModuleCategory.services;
-
-  @override
-  int get priority => 14;
-
-  @override
-  Widget buildScreen(BuildContext context, {Map<String, dynamic>? params}) =>
-      PasswallScreen(kind: kind);
 }
 
 class PasswallInfo {
@@ -89,11 +55,11 @@ class PasswallInfo {
 }
 
 Future<PasswallInfo> readPasswall(
-  AppState app, [
+  Ubus bus, [
   PasswallKind kind = PasswallKind.v2,
 ]) async {
-  final sections = await noobUciSections(app, kind.config);
-  final running = await noobCall(app, 'file', 'exec', {
+  final sections = await noobUciSections(bus, kind.config);
+  final running = await noobCall(bus, 'file', 'exec', {
     'command': '/usr/bin/pgrep',
     'params': ['-f', '[/]tmp/etc/${kind.config}/bin/'],
   }).then<bool?>((r) => noobValue(r['stdout']) != null).catchError((_) => null);
@@ -118,7 +84,7 @@ class _PasswallVpnCardState extends ConsumerState<PasswallVpnCard> {
   @override
   void initState() {
     super.initState();
-    readPasswall(ref.read(appStateProvider), widget.kind).then((p) {
+    readPasswall(noobBus(ref), widget.kind).then((p) {
       if (mounted && p.global.isNotEmpty) setState(() => _p = p);
     }, onError: (_) {});
   }
@@ -130,6 +96,7 @@ class _PasswallVpnCardState extends ConsumerState<PasswallVpnCard> {
     final node = p.currentNode;
     final live = p.enabled && p.running == true;
     return KsRow(
+      leading: const Icon(LucideIcons.route),
       title: '${widget.kind.title} proxy',
       subtitle: [
         !p.enabled ? 'Off' : (live ? 'Running' : 'On, not running'),
@@ -156,7 +123,7 @@ class _PasswallScreenState extends ConsumerState<PasswallScreen> {
   bool _busy = false;
   String? _error;
 
-  AppState get _app => ref.read(appStateProvider);
+  Ubus get _bus => noobBus(ref);
   String get _config => widget.kind.config;
 
   @override
@@ -167,7 +134,7 @@ class _PasswallScreenState extends ConsumerState<PasswallScreen> {
 
   Future<void> _load() async {
     try {
-      final p = await readPasswall(_app, widget.kind);
+      final p = await readPasswall(_bus, widget.kind);
       if (!mounted) return;
       setState(() {
         _p = p;
@@ -191,8 +158,10 @@ class _PasswallScreenState extends ConsumerState<PasswallScreen> {
     if (section == null) return;
     setState(() => _busy = true);
     try {
-      await noobUciSet(_app, _config, section, values);
-      await noobService(_app, _config, 'restart');
+      await noobWrite(ref, (bus) async {
+        await noobUciSet(bus, _config, section, values);
+        await noobService(bus, _config, 'restart');
+      });
     } catch (e) {
       if (mounted) _say("The router didn't take that: $e");
     }
@@ -232,8 +201,13 @@ class _PasswallScreenState extends ConsumerState<PasswallScreen> {
     if (ok != true) return;
     setState(() => _busy = true);
     try {
-      await noobCall(_app, 'uci', 'delete', {'config': _config, 'section': id});
-      await noobUciCommit(_app, _config);
+      await noobWrite(ref, (bus) async {
+        await noobCall(bus, 'uci', 'delete', {
+          'config': _config,
+          'section': id,
+        });
+        await noobUciCommit(bus, _config);
+      });
     } catch (e) {
       if (mounted) _say("The router didn't remove it: $e");
     }
@@ -244,17 +218,19 @@ class _PasswallScreenState extends ConsumerState<PasswallScreen> {
   Future<String?> _addLinks(List<String> links) async {
     final before = _p?.nodes.length ?? 0;
     try {
-      await noobCall(_app, 'file', 'write', {
-        'path': '/tmp/links.conf',
-        'data': links.join('\n'),
-      });
-      await noobCall(_app, 'file', 'exec', {
-        'command': '/bin/sh',
-        'params': [
-          '-c',
-          'exec 0<&- 1>&- 2>&-; '
-              'lua /usr/share/$_config/subscribe.lua add default &',
-        ],
+      await noobWrite(ref, (bus) async {
+        await noobCall(bus, 'file', 'write', {
+          'path': '/tmp/links.conf',
+          'data': links.join('\n'),
+        });
+        await noobCall(bus, 'file', 'exec', {
+          'command': '/bin/sh',
+          'params': [
+            '-c',
+            'exec 0<&- 1>&- 2>&-; '
+                'lua /usr/share/$_config/subscribe.lua add default &',
+          ],
+        });
       });
     } catch (e) {
       return "Couldn't hand the links to the router: $e";
@@ -263,7 +239,7 @@ class _PasswallScreenState extends ConsumerState<PasswallScreen> {
       await Future<void>.delayed(const Duration(seconds: 1));
       PasswallInfo p;
       try {
-        p = await readPasswall(_app, widget.kind);
+        p = await readPasswall(_bus, widget.kind);
       } catch (_) {
         continue;
       }
@@ -353,23 +329,29 @@ class _PasswallScreenState extends ConsumerState<PasswallScreen> {
             ),
         ],
         onToggle: (v) => _apply({'enabled': v ? '1' : '0'}),
-        onRouterTraffic: (v) => _apply({'localhost_proxy': v ? '1' : '0'}),
+        onRouterTraffic: (v) async {
+          if (v &&
+              !await ksConfirm(
+                context,
+                title: 'Send the router through it?',
+                body:
+                    'If the node stops working, the router loses its own '
+                    'internet: updates, installs and the clock. Turn this '
+                    'off to get it back.',
+                action: 'Turn on',
+                danger: true,
+              )) {
+            return;
+          }
+          if (mounted) await _apply({'localhost_proxy': v ? '1' : '0'});
+        },
         onLanTraffic: (v) => _apply({'client_proxy': v ? '1' : '0'}),
         onNode: (id, a) => switch (a) {
           PasswallNodeAction.use => _apply(p.useNode(id)),
           PasswallNodeAction.remove => _remove(id),
         },
-        onAdd: () => showModalBottomSheet<void>(
-          context: context,
-          isScrollControlled: true,
-          useSafeArea: true,
-          backgroundColor: ks.sheet,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          builder: (_) =>
-              SafeArea(top: false, child: AddNodesSheet(onAdd: _addLinks)),
-        ),
+        onAdd: () =>
+            ksSheet<void>(context, (_) => AddNodesSheet(onAdd: _addLinks)),
       ),
     );
   }

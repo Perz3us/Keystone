@@ -1,22 +1,33 @@
 import 'dart:async';
 
-import 'package:yet_another_luci_app/modules/noobwrt/datacap/data_plan_client.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/devices_usage/device_usage_client.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/helper_installer.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
-import 'package:yet_another_luci_app/screens/home/home_data.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/models/client.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/bandix/bandix_rates.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/screens/devices/all_devices.dart';
-import 'package:yet_another_luci_app/screens/devices/device_screen.dart';
-import 'package:yet_another_luci_app/screens/devices/devices_view.dart';
-import 'package:yet_another_luci_app/screens/routers/routers_sheet.dart';
-import 'package:yet_another_luci_app/screens/sign_in/sign_in_screen.dart';
-import 'package:yet_another_luci_app/services/device_discovery.dart';
+import 'package:keystone/core/model/devices.dart';
+import 'package:keystone/core/net/errors.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/core/reboot.dart';
+import 'package:keystone/core/reviewer.dart';
+import 'package:keystone/modules/noobwrt/datacap/data_plan_client.dart';
+import 'package:keystone/modules/noobwrt/devices_usage/device_usage_client.dart';
+import 'package:keystone/modules/noobwrt/history/helper_installer.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
+import 'package:keystone/modules/parental_controls/parental_provider.dart';
+import 'package:keystone/screens/devices/all_devices.dart';
+import 'package:keystone/screens/devices/device_client.dart';
+import 'package:keystone/screens/devices/device_controls.dart';
+import 'package:keystone/screens/devices/device_screen.dart';
+import 'package:keystone/screens/devices/devices_view.dart';
+import 'package:keystone/screens/routers/routers_sheet.dart';
+import 'package:keystone/screens/sign_in/sign_in_screen.dart';
+import 'package:keystone/screens/devices/device_discovery.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+
+const _offloadNote =
+    'Offloading is on, so some traffic skips the counters and totals may '
+    'read low.';
+const _notSaved = "The router didn't save that. Nothing was changed.";
 
 String? installNote({required bool calendarTotals, int? billingDay}) {
   if (!calendarTotals) {
@@ -27,51 +38,82 @@ String? installNote({required bool calendarTotals, int? billingDay}) {
       'Install Data per device to match your bill.';
 }
 
-List<Client> withBandix(List<Client> clients, Map<String, BandixRate>? rates) {
-  if (rates == null || rates.isEmpty) return clients;
-  return [
-    for (final c in clients)
-      if (rates[c.macAddress.toLowerCase()] case final r?)
-        c.copyWith(
-          rxSpeed: r.down.toDouble(),
-          txSpeed: r.up.toDouble(),
-          rxBytes: r.usedDown.toInt(),
-          txBytes: r.usedUp.toInt(),
-        )
-      else
-        c,
-  ];
-}
+bool _waitingForSession(Object? error) =>
+    error is CoreError && error.kind == CoreErrorKind.sessionLost;
 
-class DevicesTab extends ConsumerWidget {
-  const DevicesTab({super.key, this.isTabActive = true});
+void _open(BuildContext context, Widget page) =>
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
-  final bool isTabActive;
+class DevicesTab extends ConsumerStatefulWidget {
+  const DevicesTab({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final app = ref.watch(appStateProvider);
-    final rates = isTabActive
-        ? ref.watch(bandixRatesProvider).valueOrNull
-        : null;
-    final online = withBandix(
-      app.clients.where((c) => c.isConnected).toList(),
-      rates,
-    );
-    void open(Widget s) =>
-        Navigator.of(context).push(MaterialPageRoute(builder: (_) => s));
+  ConsumerState<DevicesTab> createState() => _DevicesTabState();
+}
 
-    return DevicesView(
-      routerName: routerDisplayName(app.selectedRouter),
-      clients: online,
-      pausedMacs: app.pausedInternetMacs,
-      loading: app.isClientsLoading || !app.hasFetchedClients,
-      onRouterMenu: () => showRoutersSheet(context),
-      onOpen: (c) => open(DeviceScreen(mac: c.macAddress)),
-      onResume: (c) =>
-          app.pauseClientInternet(c.macAddress, pause: false, context: context),
-      onAllDetails: () => open(const AllDevicesScreen()),
-      onRefresh: () => app.fetchClientsForSelectedRouter(),
+class _DevicesTabState extends ConsumerState<DevicesTab> {
+  Set<String> _resuming = const {};
+
+  Future<void> _resume(String? id, Device d) async {
+    if (parentalHolds(ref, d.mac)) {
+      ksSay(context, heldText);
+      return;
+    }
+    final controls = ref.read(deviceControlsProvider(id).notifier);
+    final key = macKey(d.mac);
+    setState(() => _resuming = {..._resuming, key});
+    final saved = await controls.pause(d.macText, pause: false);
+    try {
+      await ref.read(devicesProvider(id).notifier).refresh();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _resuming = {..._resuming}..remove(key));
+    if (saved) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text(_notSaved)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final id = ref.watch(activeRouterIdProvider);
+    final async = ref.watch(devicesProvider(id));
+    final reply = async.valueOrNull;
+    final all = reply?.data?.devices ?? const <Device>[];
+    final online = [
+      for (final d in all)
+        if (d.online == true && (d.mac ?? '').isNotEmpty) d,
+    ];
+    final held = {
+      ...ref.watch(deviceControlsProvider(id)).paused.map(macKey),
+      ...ref.watch(parentalHeldProvider(id)),
+      for (final d in all)
+        if (d.paused == true) macKey(d.mac),
+    };
+    final failed = async.hasError;
+    final stale = failed && reply != null;
+    final empty = !async.hasValue;
+    final waiting = empty && (!failed || _waitingForSession(async.error));
+    return VisibleWhile(
+      screen: 'devices',
+      tab: ref.watch(rebootProvider) ? -1 : 2,
+      child: DevicesView(
+        routerName: targetDisplayName(ref.watch(shownRouterProvider)),
+        model: ref.watch(shownRouterProvider)?.model,
+        devices: online,
+        pausedMacs: held,
+        loading: waiting,
+        unreachable: empty && !waiting,
+        notice: stale ? staleNote(reply.at, DateTime.now()) : null,
+        resuming: _resuming,
+        onRouterMenu: () => showRoutersSheet(context),
+        onOpen: (d) => _open(context, DeviceScreen(mac: macKey(d.mac))),
+        onResume: (d) => _resume(id, d),
+        onAllDetails: () => _open(context, const AllDevicesScreen()),
+        onRefresh: () => ref.read(devicesProvider(id).notifier).refresh(),
+        onRetry: () =>
+            unawaited(ref.read(devicesProvider(id).notifier).refresh()),
+      ),
     );
   }
 }
@@ -86,148 +128,174 @@ class AllDevicesScreen extends ConsumerStatefulWidget {
 }
 
 class _AllDevicesState extends ConsumerState<AllDevicesScreen> {
-  List<Client>? _aggregated;
-
-  Map<String, int>? _month;
-  String? _monthLabel;
-  String? _note;
-  bool _offerInstall = false;
+  late final String? _router = ref.read(activeRouterIdProvider);
+  bool? _probedKeystone;
+  bool _offload = false;
   int? _billingDay;
+  bool _installing = false;
+  bool _installed = false;
+  String? _failure;
 
   @override
   void initState() {
     super.initState();
-    _load();
     DeviceDiscovery.instance.maybeScan();
+    ref.listenManual(capsProvider, (_, next) {
+      final caps = next.valueOrNull;
+      if (caps == null) return;
+      final keystone = _hasKeystone(caps);
+      if (_probedKeystone == keystone) return;
+      _probedKeystone = keystone;
+      unawaited(_probe(keystone));
+    }, fireImmediately: true);
   }
 
-  Future<void> _load() async {
-    final app = ref.read(appStateProvider);
-    unawaited(_loadMonth());
-    await app.fetchClientsForSelectedRouter();
-    if (app.hasDumbAp || app.routers.length > 1) {
-      try {
-        final all = await app.fetchAggregatedClients();
-        if (mounted) setState(() => _aggregated = all);
-      } catch (_) {}
-    }
+  static bool _hasKeystone(Caps caps) =>
+      caps.info.data?.ubus.contains('keystone.devices') == true;
+
+  Future<void> _probe(bool keystone) async {
+    try {
+      if (keystone) {
+        final info = await DeviceUsageClient.of(noobBus(ref)).info();
+        if (mounted) setState(() => _offload = info?.offload == true);
+      } else if (!ref.read(reviewerProvider)) {
+        final plans = await DataPlanClient.of(noobBus(ref)).load();
+        if (mounted) setState(() => _billingDay = plans?.active?.billingDay);
+      }
+    } catch (_) {}
   }
 
-  Future<void> _loadMonth() async {
-    final app = ref.read(appStateProvider);
-    final keystone = DeviceUsageClient.of(app);
+  Future<void> _quietly(Future<void> job) async {
     try {
-      final info = await keystone.info();
-      final u = info == null ? null : await keystone.usage();
-      if (!mounted) return;
-      if (u != null) {
-        setState(() {
-          _month = {for (final d in u.byMac.values) d.mac: d.total};
-          _monthLabel = u.start.day == 1
-              ? 'This month'
-              : 'Since ${dayMonth(u.start)}';
-          _offerInstall = false;
-          _note = info!.offload
-              ? 'Offloading is on, so some traffic skips the counters and '
-                    'totals may read low.'
-              : null;
-        });
-        return;
-      }
-      if (info == null && !app.reviewerModeEnabled) {
-        setState(() => _offerInstall = true);
-      }
-    } catch (_) {}
-    final r = app.selectedRouter;
-    final api = app.apiService;
-    if (r == null || api == null || app.sysauth == null) return;
-    try {
-      final report = await api.fetchNlbwmonData(
-        r.ipAddress,
-        app.sysauth!,
-        r.useHttps,
-      );
-      if (report == null || !mounted) return;
-      final m = <String, int>{};
-      for (final h in report.records) {
-        final mac = h.mac.toUpperCase().replaceAll('-', ':');
-        m[mac] = (m[mac] ?? 0) + h.rxBytes + h.txBytes;
-      }
-      setState(() => _month = m);
-    } catch (_) {}
-    if (!_offerInstall) return;
-    try {
-      final day = (await DataPlanClient.of(app).load())?.active?.billingDay;
-      if (mounted) setState(() => _billingDay = day);
+      await job;
     } catch (_) {}
   }
+
+  Future<void> _reload() => Future.wait([
+    _quietly(ref.read(allDevicesProvider(_router).notifier).refresh()),
+    _quietly(ref.read(billingUsageProvider(_router).notifier).refresh()),
+    _quietly(ref.refresh(apDevicesProvider(_router).future)),
+  ]);
 
   Future<void> _install() async {
-    final app = ref.read(appStateProvider);
-    setState(() => _note = 'Installing on the router. This can take a minute.');
+    setState(() {
+      _installing = true;
+      _failure = null;
+    });
     try {
-      await HelperInstaller(app, package: 'keystone-devices').install();
-      _offerInstall = false;
-      _note = null;
-      await _loadMonth();
+      await HelperInstaller(
+        noobBus(ref),
+        package: 'keystone-devices',
+        write: ref.read(writeQueueProvider).run,
+      ).install();
+      _installed = true;
+      ref.invalidate(capsProvider);
+      await _quietly(
+        ref.read(billingUsageProvider(_router).notifier).refresh(),
+      );
     } catch (e) {
-      _note = e is NoobRpcError ? e.message : "Couldn't reach the router.";
+      _failure = e is NoobRpcError ? e.message : "Couldn't reach the router.";
     }
-    if (mounted) setState(() {});
+    if (mounted) setState(() => _installing = false);
+  }
+
+  Future<void> _openDevice(Device c) async {
+    var wrote = false;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => DeviceScreen(
+          mac: c.macText,
+          fallback: c,
+          onWrote: () => wrote = true,
+        ),
+      ),
+    );
+    if (mounted && wrote) ref.invalidate(apDevicesProvider(_router));
   }
 
   @override
   Widget build(BuildContext context) {
-    final ks = context.ks;
-    final app = ref.watch(appStateProvider);
-    final blocked = app.bannedWirelessMacs;
-    final paused = app.pausedInternetMacs;
-    final devices = withBlocked(_aggregated ?? app.clients, {
-      ...blocked,
-      ...paused,
-    });
-    final offer = _offerInstall
-        ? installNote(calendarTotals: _month != null, billingDay: _billingDay)
+    final pal = context.ks;
+    final async = ref.watch(allDevicesProvider(_router));
+    final traffic = ref.watch(billingUsageProvider(_router));
+    final caps = ref.watch(capsProvider).valueOrNull;
+    final reply = async.valueOrNull;
+    final listed = reply?.data?.devices ?? const <Device>[];
+    final named = [
+      for (final d in listed)
+        if ((d.mac ?? '').isNotEmpty) d,
+    ];
+    final controls = ref.watch(deviceControlsProvider(_router));
+    final aps = mergeAps(
+      named,
+      ref.watch(apDevicesProvider(_router)).valueOrNull ?? const [],
+    );
+    final merged = [
+      for (final d in named)
+        if (aps.ap[d.macText] case final ap?)
+          Device.fromJson({...d.raw, 'ap': ap})
+        else
+          d,
+      ...aps.extra,
+    ];
+    final banned = {
+      ...controls.banned.map(macKey),
+      for (final d in named)
+        if (d.banned == true) macKey(d.mac),
+    };
+    final paused = {
+      ...controls.paused.map(macKey),
+      ...ref.watch(parentalHeldProvider(_router)),
+      for (final d in named)
+        if (d.paused == true) macKey(d.mac),
+    };
+    final usage = usageOf(traffic.valueOrNull?.data, named);
+    final canInstall =
+        caps != null &&
+        !_hasKeystone(caps) &&
+        !ref.watch(reviewerProvider) &&
+        !_installed;
+    final offer = canInstall
+        ? installNote(calendarTotals: usage.counted, billingDay: _billingDay)
         : null;
+    final offered = _failure ?? offer;
+    final note = _installing
+        ? 'Installing on the router. This can take a minute.'
+        : (offered ?? (_offload ? _offloadNote : null));
+    final canAsk = canInstall && !_installing && offered != null;
+    final failed = async.hasError;
+    final empty = !async.hasValue;
+    final waiting = empty && (!failed || _waitingForSession(async.error));
     return Scaffold(
-      backgroundColor: ks.bg,
+      backgroundColor: pal.bg,
       appBar: AppBar(
-        backgroundColor: ks.bg,
+        backgroundColor: pal.bg,
         surfaceTintColor: Colors.transparent,
-        foregroundColor: ks.tx,
+        foregroundColor: pal.tx,
         titleSpacing: 0,
-        title: Text('Devices', style: KeystoneType.body(ks.mu)),
+        title: Text('Devices', style: KeystoneType.body(pal.mu)),
       ),
       body: SafeArea(
         top: false,
         child: AllDevicesView(
-          devices: devices,
-          blocked: blocked,
+          devices: withBlocked(merged, {...banned, ...paused}),
+          blocked: banned,
           paused: paused,
-          limited: {
-            for (final l in app.getActiveSpeedLimitsForRouter()) l.targetMac,
-          },
-          usage:
-              _month ??
-              {
-                for (final c in devices)
-                  if ((c.rxBytes ?? 0) + (c.txBytes ?? 0) > 0)
-                    c.normalizedMac: (c.rxBytes ?? 0) + (c.txBytes ?? 0),
-              },
-          usageLabel: _month != null
-              ? (_monthLabel ?? 'This month')
-              : 'Since it connected',
-          note: offer ?? _note,
-          noteAction: offer != null ? 'Install' : null,
-          onNote: offer != null ? _install : null,
+          limited: {for (final l in controls.active) l.mac},
+          usage: usage.bytes,
+          usageLabel: usage.label,
+          note: note,
+          noteAction: canAsk ? 'Install' : null,
+          onNote: canAsk ? _install : null,
           startByData: widget.byData,
-          loading: app.isClientsLoading,
-          onRefresh: _load,
-          onOpen: (c) => Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => DeviceScreen(mac: c.macAddress, fallback: c),
-            ),
-          ),
+          loading: waiting,
+          unreachable: empty && !waiting,
+          notice: failed && reply != null
+              ? staleNote(reply.at, DateTime.now())
+              : null,
+          onRetry: () => unawaited(_reload()),
+          onRefresh: _reload,
+          onOpen: _openDevice,
         ),
       ),
     );

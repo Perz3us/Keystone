@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/screens/home/home_flow.dart';
+import 'package:keystone/screens/home/home_flow.dart';
 
 void main() {
   test('one empty sample does not hide the dots, a quiet line does', () {

@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/models/router_lights.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/cellular/cellular_data.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_metrics.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/signal_overview.dart';
-import 'package:yet_another_luci_app/screens/home/home_flow.dart';
-import 'package:yet_another_luci_app/screens/home/home_prefs.dart';
-import 'package:yet_another_luci_app/screens/home/home_signal.dart';
-import 'package:yet_another_luci_app/screens/home/home_status.dart';
-import 'package:yet_another_luci_app/screens/home/home_view.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/screens/router/router_lights.dart';
+import 'package:keystone/modules/noobwrt/cellular/cellular_data.dart';
+import 'package:keystone/modules/noobwrt/modem/modem_metrics.dart';
+import 'package:keystone/modules/noobwrt/modem/signal_overview.dart';
+import 'package:keystone/screens/home/home_flow.dart';
+import 'package:keystone/screens/home/home_prefs.dart';
+import 'package:keystone/screens/home/home_signal.dart';
+import 'package:keystone/screens/home/home_status.dart';
+import 'package:keystone/screens/home/home_view.dart';
 
 SignalOverview _m(Map<String, dynamic> extra) => SignalOverview.fromMetrics(
   ModemMetrics({
@@ -56,9 +56,7 @@ Future<void> _pump(
   addTearDown(t.view.reset);
   await t.pumpWidget(
     MaterialApp(
-      theme: dark
-          ? KeystoneTheme.buildDarkTheme()
-          : KeystoneTheme.buildLightTheme(),
+      theme: dark ? keystoneDark() : keystoneLight(),
       builder: (c, child) => MediaQuery(
         data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(scale)),
         child: child!,
@@ -210,7 +208,8 @@ void main() {
     var taps = 0;
     await _pump(t, _ca, onSignal: () => taps++);
     expect(find.byType(SignalBars), findsOneWidget);
-    expect(find.text('60%'), findsOneWidget);
+    expect(find.text('Mobile data'), findsOneWidget);
+    expect(find.text('60%'), findsNothing);
     expect(find.text('B3 + B1 + B1'), findsOneWidget);
     expect(find.byType(SignalDetails), findsNothing);
     final box = t.getRect(find.byType(SignalReadings));
@@ -227,7 +226,7 @@ void main() {
       prefs: const HomePrefs(flow: false, besideItems: [SignalItem.type]),
     );
     final readings = t.getRect(find.text('4G+'));
-    expect(readings.left, greaterThan(180 + 40 + 24));
+    expect(readings.left, greaterThan(180 + 40 + 16));
   });
 
   testWidgets('without readings Home looks as before', (t) async {

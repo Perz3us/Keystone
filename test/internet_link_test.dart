@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/utils/internet_link.dart';
+import 'package:keystone/utils/internet_link.dart';
 
 const _default = [
   {'target': '0.0.0.0', 'mask': 0},

@@ -5,9 +5,9 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
-import '../../../services/app_update.dart';
+import 'package:keystone/utils/app_update.dart';
 import '../noob_rpc.dart';
 import '../addons/experimental.dart';
 import 'helper_history.dart';
@@ -31,12 +31,12 @@ abstract class RouterIo {
 }
 
 class _UbusIo implements RouterIo {
-  _UbusIo(this.app);
-  final AppState app;
+  _UbusIo(this.bus);
+  final Ubus bus;
 
   @override
   Future<(int, String)> exec(String cmd, List<String> args) async {
-    final r = await noobCall(app, 'file', 'exec', {
+    final r = await noobCall(bus, 'file', 'exec', {
       'command': cmd,
       'params': args,
     });
@@ -49,7 +49,7 @@ class _UbusIo implements RouterIo {
 
   @override
   Future<void> write(String path, List<int> bytes) async {
-    await noobCall(app, 'file', 'write', {
+    await noobCall(bus, 'file', 'write', {
       'path': path,
       'data': base64Encode(bytes),
       'base64': true,
@@ -59,7 +59,7 @@ class _UbusIo implements RouterIo {
   @override
   Future<String?> read(String path) async {
     try {
-      final r = await noobCall(app, 'file', 'read', {'path': path});
+      final r = await noobCall(bus, 'file', 'read', {'path': path});
       return r['data']?.toString();
     } on NoobRpcError catch (e) {
       if (e.message == 'Not found') return null;
@@ -154,27 +154,31 @@ Future<List<int>> _fetchBytes(String url) async {
   return res.bodyBytes;
 }
 
-Future<Map<String, dynamic>?> helperInfo(
-  AppState app, {
-  HelperCall? call,
-}) async {
+Future<Map<String, dynamic>?> helperInfo(Ubus bus, {HelperCall? call}) async {
   try {
-    return await (call ?? _call(app))('info', {});
+    return await (call ?? _call(bus))('info', {});
   } catch (_) {
     return null;
   }
 }
 
-Future<void> setKeepDays(AppState app, int days, {HelperCall? call}) async {
-  final r = await (call ?? _call(app))('set', {'keep_days': days});
+Future<void> setKeepDays(
+  Ubus bus,
+  int days, {
+  HelperCall? call,
+  NoobRunner? write,
+}) async {
+  final r = await (write ?? directRun)(
+    () => (call ?? _call(bus))('set', {'keep_days': days}),
+  );
   final err = r['error'];
   if (err != null) {
     throw const NoobRpcError("The router couldn't save that. Try again.");
   }
 }
 
-HelperCall _call(AppState app) =>
-    (method, params) => noobCall(app, 'keystone.history', method, params);
+HelperCall _call(Ubus bus) =>
+    (method, params) => noobCall(bus, 'keystone.history', method, params);
 
 const _maxWrite = 45 * 1024;
 const _polls = 60;
@@ -260,7 +264,7 @@ class InstallState {
 }
 
 String _say(Object e) =>
-    e is NoobRpcError ? e.message : 'Could not reach the router';
+    e is NoobRpcError ? e.message : "Couldn't reach the router";
 
 bool _signedOut(Object e) =>
     e is NoobRpcError &&
@@ -291,7 +295,7 @@ List<String> neededPackages(String package) => switch (package) {
 
 class HelperInstaller {
   HelperInstaller(
-    AppState app, {
+    Ubus bus, {
     this.package = 'keystone-history',
     List<HelperInstaller>? needs,
     RouterIo? io,
@@ -302,12 +306,20 @@ class HelperInstaller {
     Future<Map<String, dynamic>?> Function()? info,
     Future<void> Function(int days)? setKeep,
     Future<void> Function(Duration)? sleep,
-  }) : _io = io ?? _UbusIo(app),
+    NoobRunner? write,
+  }) : _io = io ?? _UbusIo(bus),
+       _write = write ?? directRun,
        _needs =
            needs ??
            [
              for (final p in neededPackages(package))
-               HelperInstaller(app, package: p, io: io, sleep: sleep),
+               HelperInstaller(
+                 bus,
+                 package: p,
+                 io: io,
+                 sleep: sleep,
+                 write: write,
+               ),
            ],
        _latest =
            latest ??
@@ -318,17 +330,18 @@ class HelperInstaller {
        _version =
            version ??
            (package == 'keystone-history'
-               ? () => helperVersion(app)
-               : () async => (await (io ?? _UbusIo(app)).read(
+               ? () => helperVersion(bus)
+               : () async => (await (io ?? _UbusIo(bus)).read(
                    '/usr/share/$package/version',
                  ))?.trim()),
-       _info = info ?? (() => helperInfo(app)),
-       _setKeep = setKeep ?? ((d) => setKeepDays(app, d)),
+       _info = info ?? (() => helperInfo(bus)),
+       _setKeep = setKeep ?? ((d) => setKeepDays(bus, d, write: write)),
        _sleep = sleep ?? Future.delayed;
 
   final String package;
   final List<HelperInstaller> _needs;
   final RouterIo _io;
+  final NoobRunner _write;
   final Future<HelperRelease?> Function() _latest;
   final Future<HelperRelease?> Function() _stable;
   final Future<List<int>> Function(String url) _download;
@@ -465,16 +478,18 @@ class HelperInstaller {
         ? ''
         : '[ "\$(wc -c <"\$1")" = $size ] || { rm -f "\$1"; exit $_badCopy; }; ';
     try {
-      final r = await _io.exec('/bin/sh', [
-        '-c',
-        'rm -f $_rc $_log $_pid $_op; $check'
-            'echo $op >$_op; '
-            '($pm "\$1" >$_log 2>&1; r=\$?; ${drop}echo \$r >$_rc) '
-            '</dev/null >/dev/null 2>&1 & echo \$! >$_pid; '
-            'set -- $_rc $_log $_ver; $_waitSh',
-        'sh',
-        arg,
-      ]);
+      final r = await _write(
+        () => _io.exec('/bin/sh', [
+          '-c',
+          'rm -f $_rc $_log $_pid $_op; $check'
+              'echo $op >$_op; '
+              '($pm "\$1" >$_log 2>&1; r=\$?; ${drop}echo \$r >$_rc) '
+              '</dev/null >/dev/null 2>&1 & echo \$! >$_pid; '
+              'set -- $_rc $_log $_ver; $_waitSh',
+          'sh',
+          arg,
+        ]),
+      );
       if (r.$1 != 0) return (r.$1, r.$2);
       final done = _finished(r.$2);
       if (done != null) return done;
@@ -558,15 +573,15 @@ class HelperInstaller {
         note = 'The package is too big to send from the phone';
       }
     } catch (_) {
-      note = 'Could not download the package on the phone';
+      note = "Couldn't download the package on the phone";
     }
     if (note == null) {
       try {
-        await _io.write(path, bytes);
+        await _write(() => _io.write(path, bytes));
       } catch (e) {
         if (_full.hasMatch(_say(e))) {
           throw NoobRpcError(
-            'Could not copy the package to the router. '
+            "Couldn't copy the package to the router. "
             'The router may be out of space (${_say(e)})',
           );
         }

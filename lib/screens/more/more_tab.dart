@@ -3,33 +3,52 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alerts_screen.dart';
-import 'package:yet_another_luci_app/screens/network/network_screen.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/modules/core/luci_module.dart';
-import 'package:yet_another_luci_app/modules/core/luci_module_registry.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/addons/addons.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/addons/addons_screen.dart';
-import 'package:yet_another_luci_app/screens/routers/routers_sheet.dart';
-import 'package:yet_another_luci_app/screens/more/about_screen.dart';
-import 'package:yet_another_luci_app/screens/more/appearance_view.dart';
-import 'package:yet_another_luci_app/screens/more/customise_home_screen.dart';
-import 'package:yet_another_luci_app/services/app_update.dart';
+import 'package:keystone/core/theme_prefs.dart';
+import 'package:keystone/modules/noobwrt/alerts/alerts_screen.dart';
+import 'package:keystone/screens/network/network_screen.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/core/access.dart';
+import 'package:keystone/core/reviewer.dart';
+import 'package:keystone/modules/features.dart';
+import 'package:keystone/modules/noobwrt/addons/addons.dart';
+import 'package:keystone/modules/noobwrt/addons/addons_screen.dart';
+import 'package:keystone/screens/routers/routers_sheet.dart';
+import 'package:keystone/screens/more/about_screen.dart';
+import 'package:keystone/screens/more/appearance_view.dart';
+import 'package:keystone/screens/more/customise_home_screen.dart';
+import 'package:keystone/utils/app_update.dart';
 import 'package:url_launcher/url_launcher_string.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import 'package:yet_another_luci_app/screens/more/more_view.dart';
-import 'package:yet_another_luci_app/screens/router/router_screen.dart';
-import 'package:yet_another_luci_app/screens/sign_in/sign_in_help_screen.dart';
-import 'package:yet_another_luci_app/screens/sign_in/sign_in_screen.dart';
-import 'package:yet_another_luci_app/screens/speed/speed_screen.dart';
-import 'package:yet_another_luci_app/utils/http_client_manager.dart';
-import 'package:yet_another_luci_app/widgets/change_router_password_dialog.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:keystone/screens/more/more_state.dart';
+import 'package:keystone/screens/more/more_view.dart';
+import 'package:keystone/modules/noobwrt/modem/signal_overview.dart';
+import 'package:keystone/screens/home/home_signal.dart';
+import 'package:keystone/screens/router/router_screen.dart';
+import 'package:keystone/screens/sign_in/sign_in_help_screen.dart';
+import 'package:keystone/screens/sign_in/sign_in_screen.dart';
+import 'package:keystone/screens/speed/speed_screen.dart';
+import 'package:keystone/screens/splash_screen.dart';
+import 'package:keystone/widgets/change_router_password_dialog.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-bool isInstalledFeature(LuciModule m) =>
-    m.id.startsWith('noobwrt_') ||
-    m.requiredUbus.isNotEmpty ||
-    m.requiredConfigs.isNotEmpty;
+const _groups = ['Internet', 'Privacy & blocking', 'Speed & usage'];
+
+const _groupOf = {
+  'noobwrt_cellular': 'Internet',
+  'noobwrt_modem': 'Internet',
+  'noobwrt_phone': 'Internet',
+  'interfaces': 'Internet',
+  'vpn_connectivity': 'Internet',
+  'adguard_home': 'Privacy & blocking',
+  'noobwrt_passwall2': 'Privacy & blocking',
+  'noobwrt_passwall': 'Privacy & blocking',
+  'parental_controls': 'Privacy & blocking',
+  'firewall_security': 'Privacy & blocking',
+  'sqm': 'Speed & usage',
+  'noobwrt_bandix': 'Speed & usage',
+  'diagnostics': 'Speed & usage',
+};
 
 class MoreTab extends ConsumerWidget {
   const MoreTab({super.key});
@@ -40,30 +59,53 @@ class MoreTab extends ConsumerWidget {
         valueListenable: AppUpdateChecker.instance.available,
         builder: (context, update, _) => ValueListenableBuilder(
           valueListenable: addonUpdates,
-          builder: (context, _, _) => _build(context, ref, update),
+          builder: (context, _, _) => ValueListenableBuilder(
+            valueListenable: homeSignal,
+            builder: (context, signal, _) =>
+                _build(context, ref, update, signal),
+          ),
         ),
       );
 
-  Widget _build(BuildContext context, WidgetRef ref, AppUpdate? update) {
-    final app = ref.watch(appStateProvider);
-    final modules =
-        LuciModuleRegistry.instance
-            .enabledModulesFor(app.capabilities)
-            .where((m) => !m.showInBottomNav)
-            .toList()
-          ..sort((a, b) => a.priority.compareTo(b.priority));
+  Widget _build(
+    BuildContext context,
+    WidgetRef ref,
+    AppUpdate? update,
+    SignalOverview? signal,
+  ) {
+    final modules = [
+      for (final f in featuresFor(ref.watch(capsProvider).valueOrNull?.info))
+        if (!f.tab) f,
+    ];
     void open(Widget Function(BuildContext) b) =>
         Navigator.of(context).push(MaterialPageRoute(builder: b));
-    MoreItem module(LuciModule m) => MoreItem(
-      m.icon,
-      m.name,
-      m.description,
-      () => open((c) => m.buildScreen(c)),
+    final bars = signal?.bars;
+    final live = ref.watch(reviewerProvider)
+        ? const <String, String>{}
+        : ref
+                  .watch(
+                    moreStateProvider(
+                      [for (final m in modules) m.id].join(','),
+                    ),
+                  )
+                  .valueOrNull ??
+              const <String, String>{};
+    MoreItem module(Feature f) => MoreItem(
+      f.icon,
+      f.name,
+      f.description,
+      () => open((_) => f.screen()),
+      value: live[f.id],
+      trailing: f.id == 'noobwrt_cellular' && bars != null
+          ? SignalBars(bars, color: context.ks.tx2)
+          : null,
     );
-    final addons = addonUpdatesFor(app.selectedRouter?.id);
-    final name = routerDisplayName(app.selectedRouter);
-    final reviewer = app.reviewerModeEnabled;
-    final canChangePassword = app.capabilities?.hasSetPasswordRpc ?? false;
+    final addons = addonUpdatesFor(ref.watch(activeRouterIdProvider));
+    final shown = ref.watch(shownRouterProvider);
+    final name = targetDisplayName(shown);
+    final reviewer = ref.watch(reviewerProvider);
+    final canChangePassword =
+        ref.watch(accessProvider).valueOrNull?.canSetPassword ?? false;
 
     Future<void> signOut() async {
       final ks = context.ks;
@@ -98,10 +140,17 @@ class MoreTab extends ConsumerWidget {
       );
       if (ok != true) return;
       if (reviewer) {
-        await app.setReviewerMode(false);
+        await ref.read(reviewerProvider.notifier).set(false);
+        final routers = await ref.read(routersProvider.future);
+        if (!context.mounted) return;
+        await Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+          MaterialPageRoute<void>(builder: (_) => savedSignIn(routers)),
+          (_) => false,
+        );
+        return;
       } else {
-        await app.logout();
-        await HttpClientManager().clearAcceptedCertificates();
+        await ref.read(sessionProvider.notifier).signOut();
+        await ref.read(routerStoreProvider).pins.clearAll();
       }
       if (context.mounted) {
         Navigator.of(
@@ -117,98 +166,104 @@ class MoreTab extends ConsumerWidget {
       routerName: name,
       onRouterMenu: () => showRoutersSheet(context),
       sections: [
+        for (final g in _groups)
+          (
+            g,
+            [
+              for (final m in modules)
+                if (_groupOf[m.id] == g) module(m),
+            ],
+          ),
         (
-          'On this router',
-          [for (final m in modules.where(isInstalledFeature)) module(m)],
-        ),
-        (
-          'Router settings',
+          'Router',
           [
+            for (final m in modules)
+              if (_groupOf[m.id] == null) module(m),
             MoreItem(
-              Icons.router_outlined,
+              LucideIcons.router,
               'Your router',
               'Lights, health, storage, logs, restart',
               () => open((_) => const RouterScreen()),
             ),
             if (!reviewer)
               MoreItem(
-                Icons.notifications_none_rounded,
+                LucideIcons.bell,
                 'Alerts',
                 'Outages, new devices, data and signal',
-                () => openAlerts(context, app),
+                () => openAlerts(context, null),
               ),
             MoreItem(
-              Icons.speed_rounded,
+              LucideIcons.gauge,
               'Speed test',
               'Test your internet from the router',
               () => open((_) => const SpeedScreen()),
             ),
             if (canChangePassword)
               MoreItem(
-                Icons.lock_outline_rounded,
+                LucideIcons.lock,
                 'Router password',
                 'The one you use to sign in',
                 () => ChangeRouterPasswordDialog.show(context),
               ),
             MoreItem(
-              Icons.hub_outlined,
+              LucideIcons.waypoints,
               'Network',
               'Internet and home network connections',
               () => Navigator.of(
                 context,
               ).push(MaterialPageRoute(builder: (_) => const NetworkScreen())),
             ),
-            for (final m in modules.where((m) => !isInstalledFeature(m)))
-              module(m),
           ],
         ),
         (
           'Keystone',
           [
             MoreItem(
-              Icons.swap_horiz_rounded,
+              LucideIcons.arrowLeftRight,
               'Routers',
               'Switch, add or edit routers',
               () => showRoutersSheet(context),
             ),
             MoreItem(
-              Icons.palette_outlined,
+              LucideIcons.palette,
               'Customise',
               'Theme, font and Home',
               () => open((_) => const CustomiseScreen()),
             ),
             MoreItem(
-              Icons.extension_outlined,
+              LucideIcons.puzzle,
               'Add-ons',
               addonsLine(addons),
-              () => open((_) => AddonsScreen(app: app)),
+              () => open((_) => const AddonsScreen()),
               highlight: addons > 0,
+              value: addons > 0 ? addonsLine(addons) : null,
             ),
             MoreItem(
-              Icons.help_outline_rounded,
+              LucideIcons.circleHelp,
               'Help',
               'Common fixes and what everything means',
               () => open(
                 (_) => SignInHelpScreen(
                   routerLabel: name == 'Your router' ? 'router' : name,
-                  address: app.currentRouterIp ?? '192.168.1.1',
+                  address: shown?.host ?? '192.168.1.1',
                 ),
               ),
             ),
             MoreItem(
-              Icons.info_outline_rounded,
+              LucideIcons.info,
               'About and licences',
               'Version, credits, GPL-3.0',
               () => open((_) => const AboutScreen()),
             ),
             MoreItem(
-              Icons.system_update_outlined,
+              LucideIcons.download,
               'Check for updates',
               update == null
                   ? 'Looks for a newer Keystone on GitHub'
                   : 'Keystone ${update.version} is out',
               () => checkForUpdate(context),
               highlight: update != null,
+              value: update == null ? null : '${update.version} is out',
             ),
           ],
         ),
@@ -229,13 +284,13 @@ class CustomiseScreen extends StatelessWidget {
       back: 'More',
       children: [
         KsRow(
-          leading: const Icon(Icons.contrast_rounded),
+          leading: const Icon(LucideIcons.contrast),
           title: 'Appearance',
           subtitle: 'Theme and font',
           onTap: () => open(const AppearanceScreen()),
         ),
         KsRow(
-          leading: const Icon(Icons.home_outlined),
+          leading: const Icon(LucideIcons.house),
           title: 'Home',
           subtitle: 'Layout, devices shown and sections',
           onTap: () => open(const CustomiseHomeScreen()),
@@ -251,7 +306,7 @@ class AppearanceScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ks = context.ks;
-    final app = ref.watch(appStateProvider);
+    final mode = ref.watch(themePrefsProvider.select((t) => t.mode));
     return Scaffold(
       backgroundColor: ks.bg,
       appBar: AppBar(
@@ -261,7 +316,10 @@ class AppearanceScreen extends ConsumerWidget {
         titleSpacing: 0,
         title: Text('Customise', style: KeystoneType.body(ks.mu)),
       ),
-      body: AppearanceView(themeMode: app.themeMode, onTheme: app.setThemeMode),
+      body: AppearanceView(
+        themeMode: mode,
+        onTheme: ref.read(themePrefsProvider.notifier).setMode,
+      ),
     );
   }
 }
@@ -309,7 +367,6 @@ Future<void> checkForUpdate(BuildContext context) async {
   }
 }
 
-/// False when it failed and the release page should open instead.
 Future<bool> _downloadAndInstall(BuildContext context, UpdateApk apk) async {
   final progress = ValueNotifier<double>(0);
   var cancelled = false;

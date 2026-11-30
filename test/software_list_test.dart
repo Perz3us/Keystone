@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/package_manager/models/package_info.dart';
-import 'package:yet_another_luci_app/modules/package_manager/screens/package_manager_screen.dart';
+import 'package:keystone/modules/package_manager/package_models.dart';
+import 'package:keystone/modules/package_manager/package_parse.dart';
+import 'package:keystone/modules/package_manager/package_writer.dart';
+import 'package:keystone/modules/package_manager/screens/package_manager_screen.dart';
 
-OpenWrtPackage pkg(String name, {bool installed = true, String about = ''}) =>
-    OpenWrtPackage(
-      name: name,
-      version: '1.0',
-      description: about,
-      isInstalled: installed,
-    );
+Pkg pkg(String name, {bool installed = true, String about = ''}) =>
+    Pkg(name: name, version: '1.0', description: about, installed: installed);
 
 void main() {
-  final o = PackageManagerOverview(
-    activeManager: PackageManagerType.apk,
-    installedPackages: [
+  final o = PackageLists(
+    installed: [
       pkg('busybox'),
       pkg('libcurl4'),
       pkg('kmod-usb-net'),
@@ -23,11 +19,10 @@ void main() {
       pkg('samba4-server', about: 'Share drives'),
       pkg('luci-app-sqm'),
     ],
-    availablePackages: [
+    available: [
       pkg('samba4-server'),
       pkg('adguardhome', installed: false, about: 'Blocks ads'),
     ],
-    discoveredLuciApps: const [],
   );
 
   test('core and system parts are hidden unless asked for', () {
@@ -61,18 +56,28 @@ void main() {
   });
 
   test('apk list lines are read; installed ones are not offered', () {
-    final o = PackageManagerOverview.fromDashboardData({
-      'installedPackages': 'adb 5.0.2 Android tool\n',
-      'availablePackages':
-          'adb-5.0.2~6fe92d1a-r4 aarch64_cortex-a53 {feeds/base/utils/adb} () [installed]\n'
-          'ath11k-firmware-ipq8074-2024.10.14~15f05012-r1 aarch64_cortex-a53 {feeds/base/firmware} (ISC)\n'
-          'adguardhome-0.107.55-r1 aarch64_cortex-a53 {feeds/packages/net/adguardhome} (GPL-3.0-only)\n',
-    });
-    expect(o.availablePackages.map((p) => (p.name, p.version)), [
-      ('ath11k-firmware-ipq8074', '2024.10.14~15f05012-r1'),
-      ('adguardhome', '0.107.55-r1'),
-    ]);
-    expect(o.availablePackages.last.license, 'GPL-3.0-only');
+    final o = buildLists(
+      base: const [],
+      installed: parseAny('adb 5.0.2 Android tool\n', installed: true),
+      available: parseListLines(
+        'adb-5.0.2~6fe92d1a-r4 aarch64_cortex-a53 {feeds/base/utils/adb} () [installed]\n'
+        'ath11k-firmware-ipq8074-2024.10.14~15f05012-r1 aarch64_cortex-a53 {feeds/base/firmware} (ISC)\n'
+        'adguardhome-0.107.55-r1 aarch64_cortex-a53 {feeds/packages/net/adguardhome} (GPL-3.0-only)\n',
+      ),
+    );
+    expect(
+      softwareList(
+        o,
+        SoftwareTab.available,
+        '',
+        everything: true,
+      ).map((p) => (p.name, p.version)),
+      [
+        ('ath11k-firmware-ipq8074', '2024.10.14~15f05012-r1'),
+        ('adguardhome', '0.107.55-r1'),
+      ],
+    );
+    expect(o.available.last.license, 'GPL-3.0-only');
   });
 
   test('descriptions are cut to their first sentence', () {

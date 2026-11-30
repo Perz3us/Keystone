@@ -1,0 +1,70 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "radios": [
+      {
+        "id": "radio0",
+        "band": "5g",
+        "channel": 36,
+        "auto_channel": false,
+        "htmode": "HE80",
+        "txpower": 23.0,
+        "country": "US",
+        "up": true,
+        "disabled": false,
+        "hwmodes": ["HE20", "HE40", "HE80"],
+        "channels": [36, 40, 44, 48]
+      },
+      {
+        "id": "radio1",
+        "band": "2g",
+        "channel": 6,
+        "auto_channel": true,
+        "htmode": "HT20",
+        "txpower": 20.0,
+        "country": "US",
+        "up": false,
+        "disabled": true,
+        "hwmodes": ["HT20"],
+        "channels": [1, 6, 11]
+      }
+    ],
+    "networks": [
+      {
+        "id": "default",
+        "radio": "radio0",
+        "ssid": "TestHome",
+        "mode": "ap",
+        "encryption": "psk2",
+        "hidden": false,
+        "disabled": false,
+        "up": true,
+        "ifname": "phy0-ap0",
+        "network": ["lan"],
+        "guest": false,
+        "stations": 3,
+        "macfilter": "disable",
+        "maclist_count": 0
+      },
+      {
+        "id": "guest",
+        "radio": "radio1",
+        "ssid": "TestHome Guest",
+        "mode": "ap",
+        "encryption": "none",
+        "hidden": true,
+        "disabled": false,
+        "up": true,
+        "ifname": "phy1-ap1",
+        "network": ["guest"],
+        "guest": true,
+        "stations": 1,
+        "macfilter": "allow",
+        "maclist_count": 4
+      }
+    ]
+  }
+}

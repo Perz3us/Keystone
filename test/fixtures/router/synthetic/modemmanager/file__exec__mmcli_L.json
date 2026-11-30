@@ -1,0 +1,4 @@
+{
+ "code": 0,
+ "stdout": "{\"modem-list\": [\"/org/freedesktop/ModemManager1/Modem/0\"]}"
+}

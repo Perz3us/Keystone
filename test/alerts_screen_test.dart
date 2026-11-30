@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:yet_another_luci_app/background/alerts_store.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alert_models.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alert_settings_screen.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alerts_client.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alerts_screen.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
+import 'package:keystone/background/alerts_store.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/noobwrt/alerts/alert_models.dart';
+import 'package:keystone/modules/noobwrt/alerts/alert_settings_screen.dart';
+import 'package:keystone/modules/noobwrt/alerts/alerts_client.dart';
+import 'package:keystone/modules/noobwrt/alerts/alerts_screen.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
 
 Map<String, dynamic> row(
   int id, {

@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alert_models.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alert_notify_plan.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alerts_client.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
+import 'package:keystone/modules/noobwrt/alerts/alert_models.dart';
+import 'package:keystone/modules/noobwrt/alerts/alert_notify_plan.dart';
+import 'package:keystone/modules/noobwrt/alerts/alerts_client.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
 
 Map<String, dynamic> row(
   int id, {

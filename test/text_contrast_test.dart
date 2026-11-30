@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
+import 'package:keystone/design/keystone_tokens.dart';
 
 void main() => test('signal colours read as small text', () {
   double c(Color a, Color b) {

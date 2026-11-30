@@ -1,17 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/modules/diagnostics/models/ping_result.dart';
-import 'package:yet_another_luci_app/modules/diagnostics/screens/diagnostics_screen.dart';
-import 'package:yet_another_luci_app/modules/network_diagnostic/models/diagnostic_capabilities.dart';
-import 'package:yet_another_luci_app/modules/network_diagnostic/models/diagnostic_confidence.dart';
-import 'package:yet_another_luci_app/modules/network_diagnostic/models/diagnostic_scope.dart';
-import 'package:yet_another_luci_app/modules/network_diagnostic/models/diagnostic_status.dart';
-import 'package:yet_another_luci_app/modules/network_diagnostic/models/network_diagnostic_report.dart';
-import 'package:yet_another_luci_app/modules/network_diagnostic/models/root_cause_finding.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/modules/diagnostics/screens/diagnostics_screen.dart';
+import 'package:keystone/modules/diagnostics/troubleshoot_models.dart';
 
 Widget _app(Widget w) => MaterialApp(
-  theme: KeystoneTheme.buildLightTheme(),
+  theme: keystoneLight(),
   home: Scaffold(body: ListView(children: [w])),
 );
 
@@ -35,36 +29,20 @@ void main() {
   testWidgets('after: the summary and each problem with its steps', (t) async {
     await t.pumpWidget(
       _app(
-        CheckView(
+        const CheckView(
           running: false,
-          report: NetworkDiagnosticReport(
-            sessionId: 's',
-            timestamp: DateTime(2026),
-            routerScope: '192.168.1.1',
-            overallStatus: DiagnosticStatus.failureConfirmed,
-            overallSummary: 'Names are not working.',
-            testResults: const [],
-            findings: const [
-              RootCauseFinding(
-                id: 'dns',
-                title: 'The DNS server is not answering',
-                description: 'Websites by name fail; addresses work.',
-                status: DiagnosticStatus.failureConfirmed,
-                confidence: DiagnosticConfidence.high,
-                primaryScope: DiagnosticScope.ipv4,
-                recommendedSteps: ['Restart the address service'],
+          report: CheckReport(
+            verdict: CheckStatus.failureConfirmed,
+            headline: 'Names are not working.',
+            findings: [
+              Finding(
+                'The DNS server is not answering',
+                'Websites by name fail; addresses work.',
+                CheckStatus.failureConfirmed,
+                ['Restart the address service'],
               ),
-              RootCauseFinding(
-                id: 'ok',
-                title: 'The cable is fine',
-                description: '',
-                status: DiagnosticStatus.healthy,
-                confidence: DiagnosticConfidence.high,
-                primaryScope: DiagnosticScope.ipv4,
-              ),
+              Finding('The cable is fine', '', CheckStatus.healthy, []),
             ],
-            capabilities: const DiagnosticCapabilities(),
-            unverifiedAreas: const [],
           ),
         ),
       ),
@@ -79,37 +57,26 @@ void main() {
   test('ping in plain words', () {
     PingResult p(int got, {String? err}) => PingResult(
       target: '1.1.1.1',
-      isSuccess: got > 0,
-      packetsTransmitted: 5,
-      packetsReceived: got,
-      packetLossPercent: (5 - got) * 20,
-      avgRttMs: got > 0 ? 12.4 : null,
-      maxRttMs: got > 0 ? 30 : null,
-      replies: const [],
-      rawOutput: '',
-      errorMessage: err,
-      timestamp: DateTime(2026),
+      success: got > 0,
+      sent: 5,
+      received: got,
+      avg: got > 0 ? 12.4 : null,
+      max: got > 0 ? 30 : null,
+      error: err,
     );
     expect(pingLine(p(5)), '5 of 5 answered · 12 ms on average, slowest 30 ms');
     expect(pingLine(p(0)), "1.1.1.1 didn't answer.");
   });
 
   test('checks in plain words; problems keep what the engine saw', () {
-    expect(plainCheck('dns_resolution', DiagnosticStatus.healthy, 'x'), (
+    expect(plainCheck('dns_resolution', CheckStatus.healthy, 'x'), (
       'Website names',
       'Names turn into addresses.',
     ));
     expect(
-      plainCheck(
-        'dns_resolution',
-        DiagnosticStatus.failureConfirmed,
-        'NXDOMAIN',
-      ),
+      plainCheck('dns_resolution', CheckStatus.failureConfirmed, 'NXDOMAIN'),
       ('Website names', 'NXDOMAIN'),
     );
-    expect(
-      plainCheck('new_check', DiagnosticStatus.healthy, 'ok').$1,
-      'new_check',
-    );
+    expect(plainCheck('new_check', CheckStatus.healthy, 'ok').$1, 'new_check');
   });
 }

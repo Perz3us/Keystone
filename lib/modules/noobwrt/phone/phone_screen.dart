@@ -3,16 +3,21 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:yet_another_luci_app/main.dart';
+import 'package:keystone/core/poll/poll_notifier.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/core/source/source.dart';
 
+import '../noob_polls.dart';
 import '../noob_rpc.dart';
 import '../noob_widgets.dart';
 import 'call_log.dart';
 import 'phone_more.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 const phoneStateLabels = {
   'idle': 'Idle',
@@ -33,9 +38,7 @@ class PhoneScreen extends ConsumerStatefulWidget {
 
 class _PhoneScreenState extends ConsumerState<PhoneScreen> {
   int _tab = 0;
-  Timer? _timer;
   Map<String, dynamic>? _status;
-  Map<String, dynamic>? _versions;
   List<PhoneCall> _calls = const [];
   List<Map<String, dynamic>> _sms = const [];
   bool _smsModem = false;
@@ -43,45 +46,44 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
   Map<String, dynamic>? _sip;
   String? _error;
   bool _loading = true;
+  late final PollArg<Object?> _arg = (ref.read(activeRouterIdProvider), null);
+  late final _poll = ref.read(phoneStatusProvider(_arg).notifier);
 
   Future<Map<String, dynamic>> _call(
     String obj,
     String method, [
     Map<String, dynamic>? p,
-  ]) => noobCall(ref.read(appStateProvider), obj, method, p);
+  ]) => noobCall(noobBus(ref), obj, method, p);
+
+  Future<Map<String, dynamic>> _write(
+    String obj,
+    String method, [
+    Map<String, dynamic>? p,
+  ]) => noobWrite(ref, (bus) => noobCall(bus, obj, method, p));
 
   @override
   void initState() {
     super.initState();
-    _loadAll();
-    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _loadStatus());
+    ref.listenManual(phoneStatusProvider(_arg), _onStatus);
+    _loadRest();
   }
 
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
+  void _onStatus(
+    AsyncValue<Reply<Map<String, dynamic>>>? _,
+    AsyncValue<Reply<Map<String, dynamic>>> next,
+  ) {
+    if (next.isLoading) return;
+    final s = next.hasError ? null : next.valueOrNull?.data;
+    final changed = s != null && s['state'] != _status?['state'];
+    setState(() {
+      if (s != null) _status = s;
+      _error = next.hasError ? next.error.toString() : null;
+      _loading = false;
+    });
+    if (changed) unawaited(_loadCalls());
   }
 
-  Future<void> _loadStatus() async {
-    try {
-      final s = await _call('fxs', 'status');
-      if (!mounted) return;
-      final changed = s['state'] != _status?['state'];
-      setState(() {
-        _status = s;
-        _error = null;
-        _loading = false;
-      });
-      if (changed) unawaited(_loadCalls());
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _loading = false;
-      });
-    }
-  }
+  Future<void> _loadStatus() => _poll.refresh();
 
   Future<void> _loadCalls() async {
     try {
@@ -114,13 +116,13 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
     }
   }
 
+  Future<void> _loadRest() async {
+    await Future.wait([_loadCalls(), _loadSms(), _loadSip()]);
+  }
+
   Future<void> _loadAll() async {
     await _loadStatus();
-    try {
-      final v = await _call('fxs', 'version');
-      if (mounted) setState(() => _versions = v);
-    } catch (_) {}
-    await Future.wait([_loadCalls(), _loadSms(), _loadSip()]);
+    await _loadRest();
   }
 
   Future<void> _act(
@@ -130,7 +132,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
     String done,
   ) async {
     try {
-      await _call(obj, method, p);
+      await _write(obj, method, p);
       if (mounted) ksSay(context, done);
       await _loadStatus();
     } catch (e) {
@@ -150,7 +152,13 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
         titleSpacing: 0,
         title: Text('Back', style: KeystoneType.body(ks.mu)),
       ),
-      body: SafeArea(top: false, child: _status == null ? _missing() : _tabs()),
+      body: VisibleWhile(
+        screen: 'module:noobwrt_phone',
+        child: SafeArea(
+          top: false,
+          child: _status == null ? _missing() : _tabs(),
+        ),
+      ),
     );
   }
 
@@ -165,7 +173,8 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
       error: _error,
       onRetry: () {
         setState(() => _loading = true);
-        _loadAll();
+        _poll.retry();
+        _loadRest();
       },
     );
   }
@@ -220,7 +229,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
         children: [
           NoobSection(
             title: 'The line',
-            icon: busy ? Icons.phone_in_talk : Icons.phone,
+            icon: busy ? LucideIcons.phoneCall : LucideIcons.phone,
             children: [
               KsSwitchRow(
                 title: 'Phone port',
@@ -243,7 +252,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
           if (s['guard'] == true && s['running'] != true)
             NoobSection(
               title: 'Line guard tripped',
-              icon: Icons.warning_amber,
+              icon: LucideIcons.triangleAlert,
               children: [
                 Text(
                   'The router stopped the line after a fault. Check the cable '
@@ -261,7 +270,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
           if (!(s['running'] == true && s['module'] == true))
             NoobSection(
               title: 'Not ready',
-              icon: Icons.error_outline,
+              icon: LucideIcons.circleAlert,
               children: [
                 NoobRow(
                   'Phone service (fxsd)',
@@ -276,9 +285,10 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
             ),
           NoobSection(
             title: 'Test',
-            icon: Icons.notifications_active_outlined,
+            icon: LucideIcons.bellRing,
             children: [
               KsRow(
+                leading: const Icon(LucideIcons.bellRing),
                 title: 'Ring the phone',
                 subtitle: busy
                     ? 'Wait until the line is free'
@@ -291,18 +301,35 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
           ),
           NoobSection(
             title: 'Calls and settings',
-            icon: Icons.tune_rounded,
+            icon: LucideIcons.slidersHorizontal,
             children: [
-              for (final (name, page) in <(String, Widget)>[
-                ('Blocked numbers', const BlockedNumbersPage()),
-                ('Quiet hours', const QuietHoursPage()),
-                ('Call forwarding', const CallForwardingPage()),
-                ('Balance and codes', const UssdPage()),
-                ('Call recordings', const RecordingsPage()),
-                ('Line and SIP settings', const LineSettingsPage()),
-                ('Missed-call alerts', const MissedCallAlertsPage()),
+              for (final (icon, name, page) in <(IconData, String, Widget)>[
+                (
+                  LucideIcons.ban,
+                  'Blocked numbers',
+                  const BlockedNumbersPage(),
+                ),
+                (LucideIcons.moon, 'Quiet hours', const QuietHoursPage()),
+                (
+                  LucideIcons.phoneForwarded,
+                  'Call forwarding',
+                  const CallForwardingPage(),
+                ),
+                (LucideIcons.hash, 'Balance and codes', const UssdPage()),
+                (LucideIcons.mic, 'Call recordings', const RecordingsPage()),
+                (
+                  LucideIcons.settings2,
+                  'Line and SIP settings',
+                  const LineSettingsPage(),
+                ),
+                (
+                  LucideIcons.bellRing,
+                  'Missed-call alerts',
+                  const MissedCallAlertsPage(),
+                ),
               ])
                 KsRow(
+                  leading: Icon(icon),
                   title: name,
                   onTap: () async {
                     await Navigator.of(
@@ -315,7 +342,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
           ),
           NoobSection(
             title: 'Line readings',
-            icon: Icons.electrical_services,
+            icon: LucideIcons.plug,
             children: [
               NoobRow('Battery voltage', _volts(s['vbat'])),
               NoobRow('Line voltage', _volts(s['vline'])),
@@ -325,15 +352,6 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
               ),
             ],
           ),
-          if (_versions != null)
-            NoobSection(
-              title: 'Versions',
-              icon: Icons.info_outline,
-              children: [
-                for (final e in _versions!.entries)
-                  if (noobValue(e.value) != null) NoobRow(e.key, '${e.value}'),
-              ],
-            ),
           const SizedBox(height: 12),
           Text('Updated every 3 seconds', style: KeystoneType.caption(ks.mu)),
         ],
@@ -376,7 +394,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
                 ? null
                 : IconButton(
                     tooltip: 'Call back',
-                    icon: Icon(Icons.call_outlined, color: ks.ac),
+                    icon: Icon(LucideIcons.phone, color: ks.ac),
                     onPressed: () => _callBack(c.number),
                   ),
           );
@@ -426,7 +444,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
     String done,
   ) async {
     try {
-      final r = await _call('modem-sip', method, p);
+      final r = await _write('modem-sip', method, p);
       if (r['result'] == false) {
         throw NoobRpcError(r['error']?.toString() ?? 'Failed');
       }
@@ -522,11 +540,11 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
               trailing: PopupMenuButton<String>(
                 tooltip: 'More',
                 color: ks.sheet,
-                icon: Icon(Icons.more_horiz_rounded, color: ks.mu),
+                icon: Icon(LucideIcons.ellipsis, color: ks.mu),
                 onSelected: (a) async {
                   final name = p['name'].toString();
                   if (a == 'qr') {
-                    await showSipQr(context, ref.read(appStateProvider), name);
+                    await showSipQr(context, noobBus(ref), name);
                   } else if (a == 'rename') {
                     final n = await _ask('Rename $name', initial: name);
                     if (n != null && n.isNotEmpty && n != name) {
@@ -575,6 +593,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
           Text('Call $number', style: KeystoneType.sheetTitle(ctx.ks.tx)),
           const SizedBox(height: 8),
           KsRow(
+            leading: const Icon(LucideIcons.bellRing),
             title: 'Ring the router phone',
             subtitle:
                 'The handset rings; pick it up and the call goes out on '
@@ -582,6 +601,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
             onTap: () => Navigator.pop(ctx, 'router'),
           ),
           KsRow(
+            leading: const Icon(LucideIcons.phone),
             title: 'Call from this phone',
             subtitle: 'Opens the dialer',
             onTap: () => Navigator.pop(ctx, 'here'),
@@ -624,8 +644,8 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
             KsRow(
               leading: Icon(
                 m['direction'] == 'out'
-                    ? Icons.call_made_rounded
-                    : Icons.call_received_rounded,
+                    ? LucideIcons.arrowUpRight
+                    : LucideIcons.arrowDownLeft,
                 size: 18,
                 color: context.ks.mu,
               ),
@@ -681,7 +701,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
     );
     if (ok != true || number.text.trim().isEmpty || text.text.isEmpty) return;
     try {
-      await _call('aw1000-voice', 'sms_send', {
+      await _write('aw1000-voice', 'sms_send', {
         'number': number.text.trim(),
         'text': text.text,
       });
@@ -702,7 +722,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
     );
     if (ok != true) return;
     try {
-      await _call('aw1000-voice', 'sms_delete', {
+      await _write('aw1000-voice', 'sms_delete', {
         'indexes': [m['index']],
       });
       await _loadSms();
@@ -713,10 +733,13 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
 }
 
 IconData _callIcon(PhoneCall c) => switch (c.status) {
-  'missed' => Icons.call_missed,
-  'blocked' => Icons.block,
-  'active' => Icons.phone_in_talk,
-  _ => c.dir == CallDir.incoming ? Icons.call_received : Icons.call_made,
+  'missed' => LucideIcons.phoneMissed,
+  'blocked' => LucideIcons.ban,
+  'active' => LucideIcons.phoneCall,
+  _ =>
+    c.dir == CallDir.incoming
+        ? LucideIcons.arrowDownLeft
+        : LucideIcons.arrowUpRight,
 };
 
 Color _callColor(KeystoneColors ks, PhoneCall c) => switch (c.status) {

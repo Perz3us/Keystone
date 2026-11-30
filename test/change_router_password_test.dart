@@ -1,431 +1,258 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:convert';
 
-import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:yet_another_luci_app/models/router_capabilities.dart';
-import 'package:yet_another_luci_app/services/auth_service.dart';
-import 'package:yet_another_luci_app/services/interfaces/api_service_interface.dart';
-import 'package:yet_another_luci_app/services/api_service.dart';
-import 'package:yet_another_luci_app/services/mock_api_service.dart';
-import 'package:yet_another_luci_app/services/secure_storage_service.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/state/controllers/session_controller.dart';
-import 'package:yet_another_luci_app/widgets/change_router_password_dialog.dart';
-import 'package:yet_another_luci_app/widgets/password_strength_meter.dart';
+import 'package:keystone/core/net/errors.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/core/routers/kv.dart';
+import 'package:keystone/core/routers/router_store.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/core/write/write_queue.dart';
+import 'package:keystone/widgets/change_router_password_dialog.dart';
+import 'package:keystone/widgets/password_strength_meter.dart';
+import 'package:keystone/widgets/router_password.dart';
 
-class ControllableMockApiService extends MockApiService {
-  SetPasswordRpcResponse setPasswordResponse =
-      const SetPasswordRpcResponse.success();
-  AuthResult? nextAuthResult;
-  Map<String, AuthResult> authResultsByPassword = {};
-  bool boardInfoSucceeds = true;
-  int destroySessionCallCount = 0;
+import 'noobwrt/noob_fakes.dart';
+import 'support/reviewer.dart';
 
-  @override
-  Future<SetPasswordRpcResponse> setRouterPassword(
-    String ipAddress,
-    String sysauth,
-    bool useHttps, {
-    String username = 'root',
-    required String newPassword,
-  }) async {
-    return setPasswordResponse;
-  }
+class _Live extends FakeSession {
+  _Live(super.handler);
+
+  int pins = 0;
+  int signOuts = 0;
 
   @override
-  Future<AuthResult> authenticate(
-    String ipAddress,
-    String username,
-    String password,
-    bool useHttps, {
-    BuildContext? context,
-  }) async {
-    if (authResultsByPassword.containsKey(password)) {
-      return authResultsByPassword[password]!;
-    }
-    if (nextAuthResult != null) {
-      return nextAuthResult!;
-    }
-    return AuthResult.success('token_for_$password');
-  }
+  void pinSession() => pins++;
 
   @override
-  Future<dynamic> call(
-    String ipAddress,
-    String sysauth,
-    bool useHttps, {
-    required String object,
-    required String method,
-    Map<String, dynamic>? params,
-    BuildContext? context,
-  }) async {
-    if (object == 'session' && method == 'destroy') {
-      destroySessionCallCount++;
-      return [0, 'success'];
-    }
-    if (object == 'system' && method == 'board') {
-      if (!boardInfoSucceeds) return [6, 'Access denied'];
-      return [
-        0,
-        {'hostname': 'TestRouter', 'model': 'OpenWrt'},
-      ];
-    }
-    return super.call(
-      ipAddress,
-      sysauth,
-      useHttps,
-      object: object,
-      method: method,
-      params: params,
-      context: context,
-    );
+  void unpinSession() => pins--;
+
+  @override
+  Future<void> signOut() async => signOuts++;
+}
+
+class _Sessions extends SessionNotifier {
+  final List<String?> signIns = [];
+
+  @override
+  SessionState build() => const SessionSignedOut();
+
+  @override
+  Future<void> signIn({String? routerId}) async => signIns.add(routerId);
+}
+
+class _Store extends MemoryKeyValueStore {
+  _Store(super.initial);
+
+  bool broken = false;
+
+  @override
+  Future<void> write(String key, String value) async {
+    if (broken) throw Exception('disk full');
+    return super.write(key, value);
   }
 }
 
-class ControllableRealApiService extends RealApiService {
-  Completer<AuthResult>? authCompleter;
-
-  @override
-  Future<AuthResult> authenticate(
-    String ipAddress,
-    String username,
-    String password,
-    bool useHttps, {
-    BuildContext? context,
-  }) async {
-    if (authCompleter != null) {
-      return authCompleter!.future;
-    }
-    return const AuthResult(status: AuthStatus.success, token: 'renewed_token');
-  }
-}
+Future<Json> _ok(String o, String m, Json p) async => const {};
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  late _Store kv;
+  late _Live live;
+  late _Sessions sessions;
+  late ProviderContainer c;
+  var oldWorks = true;
+  var newWorks = true;
+  var checkFails = false;
 
-  setUp(() {
-    FlutterSecureStorage.setMockInitialValues({});
+  ProviderContainer make({bool demo = false}) {
+    final container = ProviderContainer(
+      overrides: [
+        keyValueStoreProvider.overrideWithValue(kv),
+        reviewerAs(demo),
+        activeSessionProvider.overrideWithValue(live),
+        writeQueueProvider.overrideWithValue(WriteQueue()),
+        sessionProvider.overrideWith(() => sessions),
+      ],
+    );
+    addTearDown(container.dispose);
+    return container;
+  }
+
+  PasswordUpdater changer() => PasswordUpdater(
+    c,
+    open: (router) async {
+      final works = router.password == 'NewPass123!' ? newWorks : oldWorks;
+      if (!works) return null;
+      return _Live(
+        checkFails && router.password == 'NewPass123!'
+            ? (_, _, _) async => throw CoreError.denied()
+            : _ok,
+      );
+    },
+  );
+
+  Future<RouterTarget?> saved() async =>
+      (await c.read(routerStoreProvider).list()).firstOrNull;
+
+  Future<void> start([Handler handler = _ok]) async {
+    live = _Live(handler);
+    c = make();
+    await c.read(routersProvider.future);
+  }
+
+  setUp(() async {
+    kv = _Store({
+      'routers': jsonEncode([
+        {
+          'id': 'r1',
+          'ipAddress': '192.168.1.1',
+          'username': 'root',
+          'password': 'OldPass123',
+          'useHttps': false,
+          'custom': 'kept',
+        },
+      ]),
+      'selectedRouterId': 'r1',
+    });
+    sessions = _Sessions();
+    oldWorks = true;
+    newWorks = true;
+    checkFails = false;
+    await start();
   });
 
-  group('Capability Detection', () {
-    test(
-      'hasSetPasswordRpc returns true only when ubusMethods[luci] contains setPassword',
-      () {
-        final capsWithMethod = RouterCapabilities(
-          routerId: 'test-router',
-          ubusObjects: {'luci', 'system'},
-          ubusMethods: {
-            'luci': ['setPassword', 'getLEDs'],
-          },
-          probedAt: DateTime.now(),
-        );
-        expect(capsWithMethod.hasSetPasswordRpc, isTrue);
+  Future<PasswordOutcome> change([PasswordUpdater? w]) =>
+      (w ?? changer()).apply(current: 'OldPass123', next: 'NewPass123!');
 
-        final capsWithoutMethod = RouterCapabilities(
-          routerId: 'test-router',
-          ubusObjects: {'luci', 'system'},
-          ubusMethods: {
-            'luci': ['getLEDs'],
-          },
-          probedAt: DateTime.now(),
-        );
-        expect(capsWithoutMethod.hasSetPasswordRpc, isFalse);
-
-        final capsNoLuci = RouterCapabilities(
-          routerId: 'test-router',
-          ubusObjects: {'system'},
-          ubusMethods: {},
-          probedAt: DateTime.now(),
-        );
-        expect(capsNoLuci.hasSetPasswordRpc, isFalse);
-      },
+  test('bad input is refused before anything is sent', () async {
+    final w = changer();
+    Future<String?> text(String now, String next) async =>
+        (await w.apply(current: now, next: next)).message;
+    expect(
+      await text('nope', 'NewPass123!'),
+      'That isn’t the password saved for this router.',
     );
-
-    test('RouterCapabilities.mock exposes hasSetPasswordRpc', () {
-      final mockCaps = RouterCapabilities.mock();
-      expect(mockCaps.hasSetPasswordRpc, isTrue);
-    });
+    expect(await text('OldPass123', ''), 'Enter a new password.');
+    expect(
+      await text('OldPass123', 'OldPass123'),
+      'Pick a password that’s different from the current one.',
+    );
+    expect(live.calls, isEmpty);
   });
 
-  group('Auth Epoch & Stale Renewal Barrier', () {
-    test(
-      'Auth epoch barrier suppresses in-flight renewals with old credentials',
-      () async {
-        final apiService = ControllableRealApiService();
-        final authService = RealAuthService(
-          apiService,
-          canReach: (_, _) async => true,
-        );
-
-        final secureStorage = SecureStorageService();
-        await secureStorage.saveCredentials(
-          ipAddress: '192.168.1.1',
-          username: 'root',
-          password: 'old_password',
-          useHttps: false,
-        );
-
-        expect(authService.authEpoch, equals(0));
-
-        final authCompleter = Completer<AuthResult>();
-        apiService.authCompleter = authCompleter;
-
-        final renewalFuture = apiService.onSessionRenew?.call(
-          '192.168.1.1',
-          false,
-        );
-
-        await Future<void>.delayed(Duration.zero);
-
-        final epoch = authService.startPasswordTransition();
-        expect(epoch, equals(1));
-        expect(authService.authEpoch, equals(1));
-
-        authCompleter.complete(
-          const AuthResult(status: AuthStatus.success, token: 'stale_token'),
-        );
-
-        final renewalToken = await renewalFuture;
-
-        expect(renewalToken, isNull);
-        expect(authService.sysauth, isNot(equals('stale_token')));
-
-        authService.completePasswordTransition(
-          newToken: 'new_verified_token',
-          newPassword: 'new_secure_password',
-          ipAddress: '192.168.1.1',
-          useHttps: false,
-        );
-        expect(authService.authEpoch, equals(2));
-        expect(authService.sysauth, equals('new_verified_token'));
-      },
+  test('a change signs in with the new one, saves it and re-signs', () async {
+    final steps = <PasswordStep>[];
+    final r = await changer().apply(
+      current: 'OldPass123',
+      next: 'NewPass123!',
+      onStep: steps.add,
     );
-
-    test(
-      'Cancelling password transition advances epoch and disengages barrier',
-      () {
-        final apiService = ControllableRealApiService();
-        final authService = RealAuthService(
-          apiService,
-          canReach: (_, _) async => true,
-        );
-
-        authService.startPasswordTransition();
-        expect(authService.authEpoch, equals(1));
-
-        authService.cancelPasswordTransition();
-        expect(authService.authEpoch, equals(2));
-      },
-    );
+    expect(r.step, PasswordStep.done);
+    expect(steps, [
+      PasswordStep.sending,
+      PasswordStep.signingIn,
+      PasswordStep.verifying,
+      PasswordStep.storing,
+    ]);
+    expect(live.calls, ['luci setPassword']);
+    expect(live.signOuts, 1);
+    expect(live.pins, 0);
+    final router = await saved();
+    expect(router?.password, 'NewPass123!');
+    expect(router?.raw['custom'], 'kept');
+    expect(sessions.signIns, ['r1']);
   });
 
-  group('10-State Password Transition State Machine', () {
-    late AppState appState;
-    late ControllableMockApiService mockApi;
+  test('a refusal keeps the old password and session', () async {
+    await start((_, _, _) async => {'result': false});
+    final r = await change();
+    expect(r.step, PasswordStep.failed);
+    expect(r.message, 'The router refused the new password.');
+    expect(live.signOuts, 0);
+    expect(live.pins, 0);
+    expect((await saved())?.password, 'OldPass123');
+  });
 
-    setUp(() async {
-      mockApi = ControllableMockApiService();
-      appState = AppState.instance;
-      await appState.setReviewerMode(true);
-      appState.setApiServiceForTesting(mockApi);
-    });
-
-    test('Validation prechecks reject invalid input before RPC', () async {
-      final resultMismatch = await appState.changeRouterPassword(
-        currentPassword: 'wrong_current_password',
-        newPassword: 'new_password_123',
-      );
-      expect(resultMismatch.isSuccess, isFalse);
-      expect(resultMismatch.status, equals(ChangePasswordStatus.failed));
-      expect(resultMismatch.errorMessage, contains('does not match'));
-
-      final routerWithPass = appState.selectedRouter!.copyWith(
-        password: 'CurrentPass123',
-      );
-      appState.routerService?.updateRouterInMemory(routerWithPass);
-
-      final resultSame = await appState.changeRouterPassword(
-        currentPassword: 'CurrentPass123',
-        newPassword: 'CurrentPass123',
-      );
-      expect(resultSame.isSuccess, isFalse);
-      expect(resultSame.status, equals(ChangePasswordStatus.failed));
-      expect(resultSame.errorMessage, contains('must be different'));
-
-      final resultEmpty = await appState.changeRouterPassword(
-        currentPassword: 'CurrentPass123',
-        newPassword: '',
-      );
-      expect(resultEmpty.isSuccess, isFalse);
-      expect(resultEmpty.status, equals(ChangePasswordStatus.failed));
-      expect(resultEmpty.errorMessage, contains('cannot be empty'));
-    });
-
-    test('Happy Path: Complete 10-state transition succeeds', () async {
-      final currentPass = appState.selectedRouter?.password ?? '';
-      const newPass = 'ValidNewPass123!';
-
-      final progressStates = <ChangePasswordStatus>[];
-
-      final result = await appState.changeRouterPassword(
-        currentPassword: currentPass,
-        newPassword: newPass,
-        onProgress: (status) => progressStates.add(status),
-      );
-
-      expect(result.isSuccess, isTrue);
-      expect(result.status, equals(ChangePasswordStatus.success));
-
-      expect(
-        progressStates,
-        containsAllInOrder([
-          ChangePasswordStatus.requesting,
-          ChangePasswordStatus.reauthenticating,
-          ChangePasswordStatus.verifying,
-          ChangePasswordStatus.savingStorage,
-        ]),
-      );
-
-      expect(mockApi.destroySessionCallCount, greaterThanOrEqualTo(1));
-
-      expect(appState.selectedRouter?.password, equals(newPass));
-    });
-
-    test('Router RPC Rejection: Preserves credentials and aborts', () async {
-      final currentPass = appState.selectedRouter?.password ?? '';
-      const newPass = 'NewPasswordRejected123';
-
-      mockApi.setPasswordResponse = const SetPasswordRpcResponse.rejected(
-        'Access denied',
-      );
-
-      final result = await appState.changeRouterPassword(
-        currentPassword: currentPass,
-        newPassword: newPass,
-      );
-
-      expect(result.isSuccess, isFalse);
-      expect(result.status, equals(ChangePasswordStatus.failed));
-      expect(result.errorMessage, contains('Access denied'));
-
-      expect(appState.selectedRouter?.password, equals(currentPass));
-      expect(mockApi.destroySessionCallCount, equals(0));
-    });
-
-    test(
-      'Rejection Router-Side: New auth fails, old auth succeeds restores old session',
-      () async {
-        final currentPass = appState.selectedRouter?.password ?? '';
-        const newPass = 'FailedRouterApply123';
-
-        mockApi.setPasswordResponse = const SetPasswordRpcResponse.success();
-        mockApi.authResultsByPassword[newPass] = AuthResult.invalidCredentials(
-          'Wrong password',
-        );
-        mockApi.authResultsByPassword[currentPass] = const AuthResult(
-          status: AuthStatus.success,
-          token: 'restored_old_token',
-        );
-
-        final result = await appState.changeRouterPassword(
-          currentPassword: currentPass,
-          newPassword: newPass,
-        );
-
-        expect(result.isSuccess, isFalse);
-        expect(result.status, equals(ChangePasswordStatus.failed));
-        expect(
-          result.errorMessage,
-          contains('Password change was not applied by router'),
-        );
-
-        expect(appState.selectedRouter?.password, equals(currentPass));
-      },
-    );
-
-    test(
-      'Ambiguous Failure: Both auth attempts fail enters ambiguous state with zero credential leakage',
-      () async {
-        const currentPass = 'SecretCurrentPass123';
-        const newPass = 'AmbiguousNetworkDrop123';
-
-        final initialRouter = appState.selectedRouter!.copyWith(
-          password: currentPass,
-        );
-        appState.routerService?.updateRouterInMemory(initialRouter);
-
-        mockApi.setPasswordResponse = const SetPasswordRpcResponse.networkError(
-          'Socket closed',
-        );
-        mockApi.authResultsByPassword[newPass] = AuthResult.unreachable(
-          'Connection timeout',
-        );
-        mockApi.authResultsByPassword[currentPass] = AuthResult.unreachable(
-          'Connection timeout',
-        );
-
-        final result = await appState.changeRouterPassword(
-          currentPassword: currentPass,
-          newPassword: newPass,
-        );
-
-        expect(result.isSuccess, isFalse);
-        expect(result.status, equals(ChangePasswordStatus.ambiguous));
-        expect(result.errorMessage, isNotNull);
-
-        expect(result.errorMessage, isNot(contains(newPass)));
-        expect(result.errorMessage, isNot(contains(currentPass)));
-
-        expect(appState.selectedRouter?.password, equals(currentPass));
-      },
-    );
-
-    test(
-      'retrySaveRouterPassword updates credentials and returns true',
-      () async {
-        final router = appState.selectedRouter!.copyWith(
-          password: 'RetriedNewPassword123',
-        );
-        final ok = await appState.retrySaveRouterPassword(router);
-        expect(ok, isTrue);
-        expect(
-          appState.selectedRouter?.password,
-          equals('RetriedNewPassword123'),
-        );
-      },
+  test('a denied call says so', () async {
+    await start((_, _, _) async => throw CoreError.denied());
+    expect(
+      (await change()).message,
+      'This account isn’t allowed to change the password.',
     );
   });
 
-  group('PasswordStrengthMeter', () {
-    testWidgets('PasswordStrengthMeter calculates strength and renders bars', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(body: PasswordStrengthMeter(password: 'short')),
-        ),
-      );
-      expect(find.byType(PasswordStrengthMeter), findsOneWidget);
-      expect(find.byType(LinearProgressIndicator), findsNothing);
+  test('the old password still working means nothing changed', () async {
+    newWorks = false;
+    final r = await change();
+    expect(r.step, PasswordStep.failed);
+    expect(r.message, 'The router didn’t apply the change.');
+    expect((await saved())?.password, 'OldPass123');
+    expect(sessions.signIns, ['r1']);
+  });
 
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: PasswordStrengthMeter(password: 'MyStr0ng!P@ssword'),
-          ),
-        ),
-      );
-      expect(find.text('Very strong'), findsOneWidget);
-    });
+  test('a new password that fails its check reports that', () async {
+    checkFails = true;
+    final r = await change();
+    expect(r.message, 'The new password didn’t pass the check.');
+    expect((await saved())?.password, 'OldPass123');
+  });
+
+  test('neither password working is unsure', () async {
+    newWorks = false;
+    oldWorks = false;
+    final r = await change();
+    expect(r.step, PasswordStep.unsure);
+    expect(
+      r.message,
+      'Couldn’t confirm the change. Your saved sign-in is unchanged.',
+    );
+  });
+
+  test('a phone that cannot save gets the warning and a retry', () async {
+    kv.broken = true;
+    final w = changer();
+    final r = await change(w);
+    expect(r.step, PasswordStep.notStored);
+    expect(r.changedOnRouter, isTrue);
+    kv.broken = false;
+    final router = c.read(routersProvider).valueOrNull!.selected!;
+    expect(await w.store(router, 'NewPass123!'), isTrue);
+    expect((await saved())?.password, 'NewPass123!');
+  });
+
+  test('the demo changes nothing', () async {
+    c = make(demo: true);
+    final r = await changer().apply(current: 'x', next: 'y');
+    expect(r.step, PasswordStep.done);
+    expect(live.calls, isEmpty);
+  });
+
+  testWidgets('the strength meter grades a password and fills its bars', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: StrengthBar(password: 'short')),
+      ),
+    );
+    expect(find.byType(StrengthBar), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: StrengthBar(password: 'MyStr0ng!P@ssword')),
+      ),
+    );
+    expect(find.text('Very strong'), findsOneWidget);
   });
 
   testWidgets('the change waits for matching, long-enough passwords', (
     tester,
   ) async {
     await tester.pumpWidget(
-      const MaterialApp(home: ChangeRouterPasswordDialog()),
+      const ProviderScope(
+        child: MaterialApp(home: ChangeRouterPasswordDialog()),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Router password'), findsOneWidget);

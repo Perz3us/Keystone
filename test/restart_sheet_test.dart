@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/modules/services_system/restart_preset.dart';
-import 'package:yet_another_luci_app/modules/services_system/screens/restart_sheet.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/services_system/restart_preset.dart';
+import 'package:keystone/modules/services_system/screens/restart_sheet.dart';
 
 void main() {
   Future<String?> open(

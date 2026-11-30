@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
 import '../noob_rpc.dart';
 import 'history_data.dart';
@@ -11,15 +11,15 @@ typedef HelperCall =
       Map<String, dynamic> params,
     );
 
-HelperCall _rpc(AppState app) =>
-    (method, params) => noobCall(app, 'keystone.history', method, params);
+HelperCall _rpc(Ubus bus) =>
+    (method, params) => noobCall(bus, 'keystone.history', method, params);
 
 double? _num(Object? v) => v is num ? v.toDouble() : double.tryParse('$v');
 
 String? _str(Object? v) => v == null || v == '-' ? null : '$v';
 
 class HelperHistory implements HistorySource {
-  HelperHistory(AppState app, {HelperCall? call}) : _call = call ?? _rpc(app);
+  HelperHistory(Ubus bus, {HelperCall? call}) : _call = call ?? _rpc(bus);
 
   final HelperCall _call;
 
@@ -86,9 +86,9 @@ class HelperHistory implements HistorySource {
   }
 }
 
-Future<String?> helperVersion(AppState app, {HelperCall? call}) async {
+Future<String?> helperVersion(Ubus bus, {HelperCall? call}) async {
   try {
-    final r = await (call ?? _rpc(app))('info', {});
+    final r = await (call ?? _rpc(bus))('info', {});
     final v = r['version'];
     return v == null ? null : '$v';
   } catch (_) {

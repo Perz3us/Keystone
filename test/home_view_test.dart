@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/models/router_lights.dart';
-import 'package:yet_another_luci_app/screens/home/home_flow.dart';
-import 'package:yet_another_luci_app/screens/home/home_prefs.dart';
-import 'package:yet_another_luci_app/screens/home/home_status.dart';
-import 'package:yet_another_luci_app/screens/home/home_view.dart';
-import 'package:yet_another_luci_app/screens/stats/wan_usage.dart';
+import 'package:keystone/widgets/keystone/router_drawing.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/screens/router/router_lights.dart';
+import 'package:keystone/screens/home/home_flow.dart';
+import 'package:keystone/screens/home/home_prefs.dart';
+import 'package:keystone/screens/home/home_status.dart';
+import 'package:keystone/screens/home/home_view.dart';
+import 'package:keystone/screens/stats/wan_usage.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 const _ok = HomeStatus(
   headline: "Everything's working.",
@@ -37,6 +39,8 @@ Future<List<String>> _pump(
   bool settle = true,
   double down = 42.83,
   double up = 9.1,
+  double? temp,
+  List<(String, DateTime?)> recent = const [],
 }) async {
   final taps = <String>[];
   t.view.physicalSize = const Size(390, 844);
@@ -44,9 +48,7 @@ Future<List<String>> _pump(
   addTearDown(t.view.reset);
   await t.pumpWidget(
     MaterialApp(
-      theme: dark
-          ? KeystoneTheme.buildDarkTheme()
-          : KeystoneTheme.buildLightTheme(),
+      theme: dark ? keystoneDark() : keystoneLight(),
       builder: (c, child) => MediaQuery(
         data: MediaQuery.of(
           c,
@@ -62,12 +64,20 @@ Future<List<String>> _pump(
           status: status,
           lights: RouterLights.unlit,
           shortcuts: [
-            HomeShortcut(Icons.cell_tower, 'Modem', () => taps.add('modem')),
-            HomeShortcut(Icons.phone, 'Phone', () => taps.add('phone')),
-            HomeShortcut(Icons.vpn_lock, 'Passwall2', () {}),
+            HomeShortcut(
+              LucideIcons.radioTower,
+              'Modem',
+              () => taps.add('modem'),
+            ),
+            HomeShortcut(LucideIcons.phone, 'Phone', () => taps.add('phone')),
+            HomeShortcut(LucideIcons.shieldEllipsis, 'Passwall2', () {}),
           ],
           downMbps: down,
           upMbps: up,
+          uptime: 3600,
+          temp: temp,
+          recent: recent,
+          onAlerts: () => taps.add('alerts'),
           downHistory: const [10, 20, 30, 42],
           upHistory: const [2, 4, 6, 9],
           onRouterMenu: () => taps.add('menu'),
@@ -142,7 +152,7 @@ void main() {
         devices: const [
           FlowDevice(
             name: 'Phone',
-            icon: Icons.phone_android,
+            icon: LucideIcons.smartphone,
             line: '',
             mbps: 2.5,
           ),
@@ -159,14 +169,14 @@ void main() {
 
   testWidgets('live speed in plain numbers', (t) async {
     await _pump(t);
-    expect(find.text('42.8'), findsOneWidget);
-    expect(find.text('9.1'), findsOneWidget);
-    expect(find.text('Mbps down'), findsOneWidget);
-    expect(find.text('Mbps up'), findsOneWidget);
+    expect(find.text('Down now'), findsOneWidget);
+    expect(find.text('Up now'), findsOneWidget);
+    expect(find.text('42.8 Mbps', findRichText: true), findsOneWidget);
+    expect(find.text('9.1 Mbps', findRichText: true), findsOneWidget);
   });
 
   testWidgets('data used since the connection came up', (t) async {
-    await _pump(t);
+    await _pump(t, prefs: const HomePrefs(flow: false, usage: true));
     await t.scrollUntilVisible(
       find.text('292 MB since the internet came up 15 minutes ago'),
       200,
@@ -183,10 +193,66 @@ void main() {
     await _pump(t);
     final xs = [
       for (final w in ['Modem', 'Phone', 'Passwall2'])
-        t.getCenter(find.text(w)).dx,
+        t.getTopLeft(find.text(w)).dx,
     ];
-    expect(xs[1] - xs[0], closeTo(xs[2] - xs[1], 0.5));
-    expect(xs[1] - xs[0], closeTo(350 / 4, 0.5));
+    expect(xs[2], closeTo(xs[0], 0.5));
+    expect(xs[1] - xs[0], closeTo((350 + 8) / 2, 0.5));
+  });
+
+  testWidgets(
+    'a small router rises into the bar once the big one scrolls away',
+    (t) async {
+      await _pump(t);
+      t.view.physicalSize = const Size(390, 480);
+      await t.pumpAndSettle();
+      double shown() => t
+          .widget<AnimatedOpacity>(
+            find
+                .ancestor(
+                  of: find.byWidgetPredicate(
+                    (w) => w is RouterDrawing && w.width == 18,
+                  ),
+                  matching: find.byType(AnimatedOpacity),
+                )
+                .first,
+          )
+          .opacity;
+      expect(shown(), 0);
+      await t.drag(find.byType(ListView), const Offset(0, -500));
+      await t.pumpAndSettle();
+      expect(shown(), 1);
+      await t.drag(find.byType(ListView), const Offset(0, 500));
+      await t.pumpAndSettle();
+      expect(shown(), 0);
+    },
+  );
+
+  testWidgets('router card and recent alerts', (t) async {
+    final taps = await _pump(
+      t,
+      temp: 51.4,
+      recent: [
+        ('Signal dropped', DateTime.now().subtract(const Duration(hours: 1))),
+      ],
+    );
+    await t.scrollUntilVisible(
+      find.text('Signal dropped'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('51 °C'), findsOneWidget);
+    expect(find.text('1 h ago'), findsOneWidget);
+    await t.drag(find.byType(Scrollable).first, const Offset(0, -300));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Signal dropped'));
+    expect(taps, contains('alerts'));
+  });
+
+  test('short times', () {
+    expect(agoShort(const Duration(seconds: 20)), 'Just now');
+    expect(agoShort(const Duration(minutes: 12)), '12 min ago');
+    expect(agoShort(const Duration(hours: 5)), '5 h ago');
+    expect(agoShort(const Duration(days: 2)), '2 d ago');
   });
 
   testWidgets('settings sits at the right edge', (t) async {
@@ -198,6 +264,13 @@ void main() {
   testWidgets('no word breaks in half at 2x text', (t) async {
     await _pump(t, textScale: 2);
     for (final word in ['AW1000', 'Passwall2', 'Modem']) {
+      if (word != 'AW1000') {
+        await t.scrollUntilVisible(
+          find.text(word),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+      }
       final p = t.renderObject<RenderParagraph>(find.text(word).last);
       final oneLine = p.text.style!.fontSize! * 2 * 1.6;
       expect(p.size.height, lessThan(oneLine), reason: word);
@@ -225,7 +298,7 @@ void main() {
       devices: [
         FlowDevice(
           name: 'Living room TV',
-          icon: Icons.tv,
+          icon: LucideIcons.tv,
           line: '14.1 Mbps',
           mbps: 14.1,
           onTap: () => taps.add('tv'),
@@ -252,7 +325,7 @@ void main() {
         for (var i = 0; i < 5; i++)
           FlowDevice(
             name: 'Kitchen speaker $i',
-            icon: Icons.speaker,
+            icon: LucideIcons.speaker,
             line: 'Wi-Fi · good',
             mbps: 0,
           ),
@@ -270,13 +343,16 @@ void main() {
     );
     expect(find.text('Modem'), findsNothing);
     expect(find.text('— Download'), findsNothing);
-    expect(find.text('Right now'), findsOneWidget);
+    expect(find.text('Right now'), findsNothing);
+    expect(find.text('Down now'), findsOneWidget);
   });
 
   testWidgets('speeds in MB/s when chosen', (t) async {
-    await _pump(t, prefs: const HomePrefs(flow: false, unit: SpeedUnit.mbs));
-    expect(find.text('MB/s down'), findsOneWidget);
-    expect(find.text('5.4'), findsOneWidget);
+    await _pump(
+      t,
+      prefs: const HomePrefs(flow: false, unit: SpeedUnit.mbs, usage: true),
+    );
+    expect(find.text('5.4 MB/s', findRichText: true), findsOneWidget);
     await t.scrollUntilVisible(find.text('Averaged 0.32 MB/s'), 200);
     expect(find.text('Averaged 0.32 MB/s'), findsOneWidget);
   });
@@ -311,14 +387,14 @@ void main() {
     addTearDown(t.view.reset);
     await t.pumpWidget(
       MaterialApp(
-        theme: KeystoneTheme.buildDarkTheme(),
+        theme: keystoneDark(),
         home: Scaffold(
           body: HomeView(
             routerName: 'AW1000',
             address: '192.168.1.1',
-            status: HomeStatus.from(interfaces: null, devices: 0),
+            status: HomeStatus.from(online: null, failed: true, devices: 0),
             lights: RouterLights.unlit,
-            shortcuts: [HomeShortcut(Icons.phone, 'Phone', () {})],
+            shortcuts: [HomeShortcut(LucideIcons.phone, 'Phone', () {})],
             downMbps: 0,
             upMbps: 0,
             downHistory: const [],

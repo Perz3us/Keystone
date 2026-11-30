@@ -1,0 +1,58 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "internet": {
+      "up": 1,
+      "iface": 12,
+      "device": null,
+      "proto": {},
+      "ipv4": [],
+      "ipv6": 5,
+      "gateway": "n/a",
+      "dns": "192.168.10.1",
+      "uptime": "42"
+    },
+    "wan_bytes": { "rx": "42", "tx": null },
+    "modem": {
+      "operator": 7,
+      "mcc": null,
+      "mnc": {},
+      "roaming": 0,
+      "mode": "quantum",
+      "signal_pct": "78.5",
+      "rsrp": "n/a",
+      "rsrq": -9.5,
+      "sinr": null,
+      "rssi": true,
+      "bands": ["n78", 5, null],
+      "connected": 1,
+      "conn_time": "7200",
+      "ipv4": 10,
+      "apn": [],
+      "temp": "-1.5"
+    },
+    "devices": { "online": "3", "known": null },
+    "rates": { "down": "1024.5", "up": null },
+    "top": [
+      { "mac": "aa:bb:cc:dd:ee:01", "name": 5, "down": "1200.5", "up": null },
+      1,
+      "x",
+      null
+    ],
+    "plan": {
+      "sim": "8901",
+      "plan": "quantum",
+      "allowance_gb": "100",
+      "billing_day": null,
+      "period_start": 5,
+      "period_end": {},
+      "down": "n/a",
+      "up": 7
+    },
+    "system": "n/a",
+    "wifi": { "radios_up": "1", "radios": null, "home_ssid": 9 }
+  }
+}

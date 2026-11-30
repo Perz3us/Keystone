@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import 'package:yet_another_luci_app/screens/home/home_data.dart';
+import 'package:keystone/screens/home/home_data.dart';
 
 enum AlertType { internet, signal, device, data, restart }
 

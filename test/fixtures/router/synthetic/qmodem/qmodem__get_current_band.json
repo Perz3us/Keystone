@@ -1,0 +1,14 @@
+{
+ "bands": [
+  {
+   "class": "Lock",
+   "key": "LTE Bands",
+   "value": "B1,B3"
+  },
+  {
+   "class": "Lock",
+   "key": "NR5G Bands",
+   "value": "n78"
+  }
+ ]
+}

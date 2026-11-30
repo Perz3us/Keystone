@@ -1,0 +1,19 @@
+{
+ "values": {
+  "cfg01": {
+   ".anonymous": true,
+   ".type": "defaults",
+   ".name": "cfg01",
+   ".index": 0,
+   "input": "ACCEPT"
+  },
+  "cfg02": {
+   ".anonymous": true,
+   ".type": "zone",
+   ".name": "cfg02",
+   ".index": 1,
+   "name": "lan",
+   "network": "lan"
+  }
+ }
+}

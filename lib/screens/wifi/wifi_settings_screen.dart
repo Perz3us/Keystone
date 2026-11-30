@@ -1,266 +1,246 @@
 import 'package:flutter/material.dart';
+import 'package:keystone/core/access.dart';
+import 'package:keystone/core/reviewer.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/modules/wireless_management/models/wireless_info.dart';
-import 'package:yet_another_luci_app/modules/wireless_management/screens/guest_wifi_management_screen.dart';
-import 'package:yet_another_luci_app/modules/wireless_management/screens/wifi_access_control_screen.dart';
-import 'package:yet_another_luci_app/modules/wireless_management/widgets/add_ssid_dialog.dart';
-import 'package:yet_another_luci_app/modules/wireless_management/widgets/edit_radio_dialog.dart';
-import 'package:yet_another_luci_app/modules/wireless_management/widgets/edit_ssid_dialog.dart';
-import 'package:yet_another_luci_app/screens/wifi/share_wifi_sheet.dart';
-import 'package:yet_another_luci_app/screens/wifi/wifi_info.dart';
-import 'package:yet_another_luci_app/screens/wifi/wifi_settings_view.dart';
+import 'package:keystone/core/model/wifi.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/core/source/source.dart';
+import 'package:keystone/modules/wireless_management/screens/guest_wifi_management_screen.dart';
+import 'package:keystone/modules/wireless_management/screens/wifi_access_control_screen.dart';
+import 'package:keystone/modules/wireless_management/widgets/network_form.dart';
+import 'package:keystone/modules/wireless_management/widgets/radio_form.dart';
+import 'package:keystone/modules/wireless_management/widgets/wireless_rollback_banner.dart';
+import 'package:keystone/screens/home/home_status.dart';
+import 'package:keystone/screens/wifi/wifi_settings_view.dart';
+import 'package:keystone/screens/wifi/wifi_source.dart';
+import 'package:keystone/screens/wifi/wifi_tab.dart';
+import 'package:keystone/screens/wifi/wifi_ui.dart';
+import 'package:keystone/screens/wifi/wifi_writer.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-String securityWord(WifiSecurityMode m) => switch (m) {
-  WifiSecurityMode.saeOnly => 'WPA3',
-  WifiSecurityMode.saeMixed => 'WPA2/WPA3',
-  WifiSecurityMode.wpa2Psk => 'WPA2',
-  WifiSecurityMode.wpaPsk => 'WPA (old)',
-  WifiSecurityMode.owe => 'Enhanced Open',
-  WifiSecurityMode.wep => 'WEP (unsafe)',
-  WifiSecurityMode.open => 'No password',
-  WifiSecurityMode.enterprise => 'Enterprise',
-  WifiSecurityMode.unknown => 'Secured',
-};
-
-String radioLine(WirelessRadio r) => [
-  r.channel.isEmpty || r.channel == 'auto'
-      ? 'Channel auto'
-      : 'Channel ${r.channel}',
-  if ((r.htMode ?? '').isNotEmpty) r.htMode!,
-  if (r.txPowerDbm != null) '${r.txPowerDbm} dBm',
-  if (r.country.isNotEmpty) r.country,
-].join(' · ');
+export 'package:keystone/screens/wifi/wifi_settings_view.dart';
+export 'package:keystone/screens/wifi/wifi_tab.dart' show shareNetwork;
 
 class WifiSettingsScreen extends ConsumerStatefulWidget {
   const WifiSettingsScreen({super.key});
 
   @override
-  ConsumerState<WifiSettingsScreen> createState() => _WifiSettingsScreenState();
+  ConsumerState<WifiSettingsScreen> createState() => _WifiSettingsState();
 }
 
-class _WifiSettingsScreenState extends ConsumerState<WifiSettingsScreen> {
-  final _pending = <String>{};
+class _WifiSettingsState extends ConsumerState<WifiSettingsScreen> {
+  final Set<String> _busy = {};
+  final Map<String, bool> _override = {};
+  final Set<String> _removed = {};
+  Reply<WifiData>? _seen;
 
-  WirelessOverview _overview() {
-    final app = ref.read(appStateProvider);
-    return WirelessOverview.fromDashboardData(
-      app.dashboardData,
-      isReviewerMode: app.reviewerModeEnabled,
-    );
+  Future<void> _refresh(String? id) async {
+    try {
+      await ref.read(wifiProvider(id).notifier).refresh();
+    } catch (_) {}
   }
 
-  (WirelessRadio, WirelessInterface)? _find(String section) {
-    for (final r in _overview().radios) {
-      for (final i in r.interfaces) {
-        if (i.sectionName == section) return (r, i);
+  Future<void> _toggle(
+    String? id,
+    WifiData? data,
+    WifiNetwork net,
+    bool on,
+  ) async {
+    final name = net.ssid ?? '';
+    var direct = false;
+    if (!on) {
+      final n = net.stations ?? 0;
+      final ok = await ksConfirm(
+        context,
+        title: 'Turn off $name?',
+        body: n == 0
+            ? 'Nothing is using it right now.'
+            : '$n ${n == 1 ? 'device' : 'devices'} will lose Wi-Fi, maybe '
+                  'this phone too.',
+        action: 'Turn off',
+      );
+      if (!ok || !mounted) return;
+      final (devices, phone) = await locatePhone(ref, id);
+      direct = phoneOn(phone, devices, data, net);
+    }
+    final slot = net.id!;
+    final messenger = ScaffoldMessenger.of(context);
+    final reviewer = ref.read(reviewerProvider);
+    final reload = ref.read(wifiProvider(id).notifier);
+    final writer = WifiWriter.of(ref);
+    setState(() => _busy.add(slot));
+    try {
+      final result = await writer.setNetworkDisabled(
+        slot,
+        !on,
+        what: name,
+        direct: direct,
+      );
+      if (reviewer && mounted) _override[slot] = on;
+      final text = applyText(result, direct: direct);
+      if (text != null) say(messenger, text);
+    } catch (_) {
+      say(messenger, "The router didn't take that. Nothing was changed.");
+    } finally {
+      if (mounted) setState(() => _busy.remove(slot));
+      if (!reviewer) {
+        try {
+          await reload.refresh();
+        } catch (_) {}
       }
     }
-    return null;
   }
 
-  Future<bool?> _confirm(String title, String body, String yes) {
-    final ks = context.ks;
-    return showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        backgroundColor: ks.sheet,
-        title: Text(title, style: KeystoneType.sheetTitle(ks.tx)),
-        content: Text(body, style: KeystoneType.body(ks.tx2)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: Text(yes, style: TextStyle(color: ks.bad)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _say(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-
-  Future<void> _toggle(String id, bool on) async {
-    final hit = _find(id);
-    if (hit == null) return;
-    final (_, i) = hit;
-    if (!on) {
-      final ok = await _confirm(
-        'Turn off ${i.ssid}?',
-        i.stations.isEmpty
-            ? 'Nothing is using it right now.'
-            : '${i.stations.length} device${i.stations.length == 1 ? '' : 's'} '
-                  'will lose Wi-Fi, maybe this phone too.',
-        'Turn off',
-      );
-      if (ok != true || !mounted) return;
-    }
-    setState(() => _pending.add(id));
-    final app = ref.read(appStateProvider);
-    final good = await app.setSsidEnabled(id, on, context: context);
-    if (!mounted) return;
-    setState(() => _pending.remove(id));
-    if (!good) _say("The router didn't take that. Nothing was changed.");
-  }
-
-  Future<void> _action(String id, WifiNetworkAction a) async {
-    final hit = _find(id);
-    if (hit == null) return;
-    final (_, i) = hit;
-    switch (a) {
-      case WifiNetworkAction.share:
-        await shareNetwork(context, ref, i);
-      case WifiNetworkAction.remove:
-        final ok = await _confirm(
-          'Remove ${i.ssid}?',
+  Future<void> _remove(String? id, WifiData? data, WifiNetwork net) async {
+    final name = net.ssid ?? '';
+    final ok = await ksConfirm(
+      context,
+      title: 'Remove $name?',
+      body:
           'Devices on it lose Wi-Fi. The router forgets its name and '
-              'password.',
-          'Remove',
-        );
-        if (ok != true || !mounted) return;
-        final good = await ref
-            .read(appStateProvider)
-            .deleteWirelessInterface(sectionName: id);
-        if (mounted && !good) {
-          _say("The router didn't remove it. Nothing was changed.");
-        }
+          'password.',
+      action: 'Remove',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    final (devices, phone) = await locatePhone(ref, id);
+    final direct = phoneOn(phone, devices, data, net);
+    final slot = net.id!;
+    final messenger = ScaffoldMessenger.of(context);
+    final reviewer = ref.read(reviewerProvider);
+    final reload = ref.read(wifiProvider(id).notifier);
+    final writer = WifiWriter.of(ref);
+    setState(() => _busy.add(slot));
+    try {
+      final result = await writer.removeNetwork(
+        slot,
+        what: name,
+        direct: direct,
+      );
+      if (reviewer && mounted) _removed.add(slot);
+      final text = applyText(result, direct: direct);
+      if (text != null) say(messenger, text);
+    } catch (_) {
+      say(messenger, "The router didn't remove it. Nothing was changed.");
+    } finally {
+      if (mounted) setState(() => _busy.remove(slot));
+      if (!reviewer) {
+        try {
+          await reload.refresh();
+        } catch (_) {}
+      }
     }
+  }
+
+  void _open(Widget screen) => Navigator.of(
+    context,
+  ).push(MaterialPageRoute<void>(builder: (_) => screen));
+
+  String _line(WifiData? data, WifiNetwork n, bool guest) {
+    final devices = n.stations ?? 0;
+    return [
+      bandLabel(radioOf(data, n.radio)),
+      securityWord(securityOf(n.encryption)),
+      devices == 0
+          ? 'no devices'
+          : (devices == 1 ? '1 device' : '$devices devices'),
+      if (n.hidden == true) 'hidden',
+      if (guest) 'guest',
+    ].join(' · ');
   }
 
   @override
-  Widget build(BuildContext context) {
-    final ks = context.ks;
-    final app = ref.watch(appStateProvider);
-    final overview = _overview();
-    final canEdit =
-        (app.capabilities?.hasUciWriteAccess ?? true) &&
-        app.isAdministrativeUser;
-    const ap = {'ap', 'master'};
+  Widget build(final BuildContext context) {
+    final id = ref.watch(activeRouterIdProvider);
+    final async = ref.watch(wifiProvider(id));
+    final session = ref.watch(sessionProvider).valueOrNull;
+    final apply = ref.watch(wifiApplyProvider(id));
+    final reply = async.valueOrNull;
+    if (!identical(reply, _seen)) {
+      _seen = reply;
+      _override.clear();
+      _removed.clear();
+    }
+    final data = reply?.data;
+    const custom = <String>{};
+    const excluded = <String>{};
+    final aps = apsOf(data);
+    final load = wifiLoadOf(async, session);
+    final stale =
+        reply != null && (reply.origin == Origin.cache || async.hasError);
+    final canEdit = canEditWifi(ref.watch(accessProvider).valueOrNull);
+    WifiNetwork? find(String rowId) {
+      for (final n in aps) {
+        if (n.id == rowId) return n;
+      }
+      return null;
+    }
 
-    return Scaffold(
-      backgroundColor: ks.bg,
-      appBar: AppBar(
-        backgroundColor: ks.bg,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: ks.tx,
-        titleSpacing: 0,
-        title: Text('Wi-Fi', style: KeystoneType.body(ks.mu)),
-      ),
-      body: SafeArea(
-        top: false,
-        child: RefreshIndicator(
-          onRefresh: () => app.fetchDashboardData(force: true),
-          child: WifiSettingsView(
-            canEdit: canEdit,
-            pending: _pending,
-            networks: [
-              for (final r in overview.radios)
-                for (final i in r.interfaces)
-                  if (ap.contains(i.mode.toLowerCase()))
-                    WifiNetworkRow(
-                      id: i.sectionName,
-                      name: i.ssid.isEmpty ? '(no name)' : i.ssid,
-                      band: r.bandLabel,
-                      security: securityWord(i.securityMode),
-                      devices: i.stations.length,
-                      enabled: i.isEnabled && !r.isDisabled,
-                      hidden: i.isHidden,
-                      guest: i.isGuest,
-                    ),
-            ],
-            radios: [
-              for (final r in overview.radios)
-                WifiRadioRow(
-                  id: r.name,
-                  band: r.bandLabel,
-                  line: radioLine(r),
-                  enabled: !r.isDisabled,
-                ),
-            ],
-            onNetwork: (id) {
-              final hit = _find(id);
-              if (hit == null) return;
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  fullscreenDialog: true,
-                  builder: (_) =>
-                      EditSsidDialog(radio: hit.$1, interface: hit.$2),
-                ),
-              );
-            },
-            onToggleNetwork: _toggle,
-            onNetworkAction: _action,
-            onAddNetwork: () {
-              if (overview.radios.isEmpty) return;
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  fullscreenDialog: true,
-                  builder: (_) => AddSsidDialog(
-                    radios: overview.radios,
-                    targetRadio: overview.radios.first,
-                  ),
-                ),
-              );
-            },
-            onRadio: (id) {
-              final r = overview.radios.where((r) => r.name == id).firstOrNull;
-              if (r == null) return;
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  fullscreenDialog: true,
-                  builder: (_) => EditRadioDialog(radio: r),
-                ),
-              );
-            },
-            onAccessControl: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => const WifiAccessControlScreen(),
+    final age = reply == null
+        ? 0
+        : DateTime.now().difference(reply.at).inSeconds.clamp(0, 1 << 30);
+    return VisibleWhile(
+      screen: 'wifi',
+      child: WifiSettingsView(
+        canEdit: canEdit,
+        loading: load.loading,
+        failed: load.failed,
+        note: stale ? 'Updated ${onlineFor(age)} ago.' : null,
+        banner: WirelessRollbackBanner(canEdit: canEdit),
+        pending: {..._busy, ...apply.ids},
+        networks: [
+          for (final n in aps)
+            if (n.id != null && !_removed.contains(n.id))
+              WifiNetworkRow(
+                id: n.id!,
+                name: (n.ssid ?? '').isEmpty ? '(no name)' : n.ssid!,
+                line: _line(data, n, isGuest(n, custom, excluded)),
+                enabled: _override[n.id] ?? isEnabled(data, n),
+                devices: n.stations ?? 0,
               ),
-            ),
-            onGuest: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => const GuestWifiManagementScreen(),
+        ],
+        radios: [
+          for (final r in data?.radios ?? const <WifiRadio>[])
+            if (r.id != null)
+              WifiRadioRow(
+                id: r.id!,
+                label: bandLabel(r),
+                line: r.disabled == true ? 'Off' : radioLine(r),
               ),
-            ),
+        ],
+        onNetwork: (row) => ksFormRoute<bool>(
+          context,
+          NetworkForm(mode: NetworkFormMode.edit, networkId: row.id),
+        ),
+        onToggle: (row, on) {
+          final net = find(row.id);
+          if (net != null) _toggle(id, data, net, on);
+        },
+        onAction: (row, action) {
+          final net = find(row.id);
+          if (net == null) return;
+          switch (action) {
+            case WifiNetworkAction.share:
+              shareNetwork(context, ref, row.id);
+            case WifiNetworkAction.remove:
+              _remove(id, data, net);
+          }
+        },
+        onAddNetwork: () => ksFormRoute<bool>(
+          context,
+          NetworkForm(
+            mode: NetworkFormMode.add,
+            radio: data?.radios.firstOrNull?.id,
           ),
         ),
+        onRadio: (row) =>
+            ksFormRoute<bool>(context, RadioForm(radioId: row.id)),
+        onAccess: () => _open(const WifiAccessControlScreen()),
+        onGuest: () => _open(const GuestWifiManagementScreen()),
+        onRefresh: () => _refresh(id),
+        onTryAgain: () => _refresh(id),
       ),
     );
   }
-}
-
-Future<void> shareNetwork(
-  BuildContext context,
-  WidgetRef ref,
-  WirelessInterface i,
-) async {
-  var key = i.key;
-  if ((key ?? '').isEmpty) {
-    try {
-      final v = await ref
-          .read(appStateProvider)
-          .fetchWirelessSectionConfig(i.sectionName);
-      key = v?['key']?.toString() ?? v?['sae_password']?.toString();
-    } catch (_) {}
-  }
-  if (!context.mounted) return;
-  await showShareWifi(
-    context,
-    home: WifiNet(
-      ssid: i.ssid,
-      key: (key ?? '').isEmpty ? null : key,
-      security: switch (i.securityMode) {
-        WifiSecurityMode.open => 'nopass',
-        WifiSecurityMode.saeOnly => 'SAE',
-        WifiSecurityMode.wep => 'WEP',
-        _ => 'WPA',
-      },
-      hidden: i.isHidden,
-    ),
-  );
 }

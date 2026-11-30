@@ -1,0 +1,11 @@
+{
+ "period_start": "2026-11-15",
+ "period_end": "2026-12-14",
+ "devices": [
+  {
+   "mac": "aa:bb:cc:dd:ee:01",
+   "down": 1,
+   "up": 2
+  }
+ ]
+}

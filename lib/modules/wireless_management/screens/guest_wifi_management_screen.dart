@@ -1,19 +1,25 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-
 import 'package:flutter/material.dart';
+import 'package:keystone/core/access.dart';
+import 'package:keystone/core/reviewer.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/screens/devices/device_info.dart';
-import 'package:yet_another_luci_app/screens/devices/device_screen.dart';
-import 'package:yet_another_luci_app/screens/wifi/wifi_settings_screen.dart';
-import 'package:yet_another_luci_app/utils/client_naming_helper.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import 'package:yet_another_luci_app/widgets/luci_guardrail.dart';
-import '../models/wireless_info.dart';
-import '../widgets/edit_ssid_dialog.dart';
-import '../widgets/provision_guest_network_dialog.dart';
-import '../widgets/wireless_rollback_banner.dart';
+import 'package:keystone/core/model/devices.dart';
+import 'package:keystone/core/model/wifi.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/parental_controls/parental_provider.dart';
+import 'package:keystone/modules/wireless_management/widgets/network_form.dart';
+import 'package:keystone/modules/wireless_management/widgets/wireless_rollback_banner.dart';
+import 'package:keystone/screens/devices/device_controls.dart';
+import 'package:keystone/screens/devices/device_info.dart';
+import 'package:keystone/screens/devices/device_screen.dart';
+import 'package:keystone/screens/wifi/wifi_source.dart';
+import 'package:keystone/screens/wifi/wifi_tab.dart';
+import 'package:keystone/screens/wifi/wifi_writer.dart';
+import 'package:keystone/utils/client_naming_helper.dart';
+import 'package:keystone/screens/wifi/wifi_ui.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class GuestNet {
   const GuestNet({
@@ -21,12 +27,14 @@ class GuestNet {
     required this.name,
     required this.line,
     required this.enabled,
+    this.guests = 0,
   });
+
   final String id;
   final String name;
-
   final String line;
   final bool enabled;
+  final int guests;
 }
 
 class GuestOnline {
@@ -34,8 +42,9 @@ class GuestOnline {
     required this.mac,
     required this.name,
     required this.line,
-    required this.paused,
+    this.paused = false,
   });
+
   final String mac;
   final String name;
   final String line;
@@ -45,143 +54,140 @@ class GuestOnline {
 class GuestWifiView extends StatelessWidget {
   const GuestWifiView({
     super.key,
-    required this.networks,
-    required this.guests,
-    required this.canEdit,
-    required this.onToggle,
-    required this.onEdit,
-    required this.onShare,
-    required this.onSetUp,
-    required this.onGuest,
-    required this.onPause,
+    this.nets = const [],
+    this.online = const [],
+    this.canEdit = true,
+    this.loading = false,
+    this.failed = false,
+    this.onTryAgain,
+    this.banner,
     this.pending = const {},
+    this.busyMacs = const {},
+    this.onNet,
+    this.onToggle,
+    this.onShare,
+    this.onSetUp,
+    this.onOpen,
+    this.onPause,
+    this.onRefresh,
   });
 
-  final List<GuestNet> networks;
-  final List<GuestOnline> guests;
+  final List<GuestNet> nets;
+  final List<GuestOnline> online;
   final bool canEdit;
-  final void Function(String id, bool on) onToggle;
-  final ValueChanged<String> onEdit;
-  final VoidCallback onShare;
-  final VoidCallback onSetUp;
-  final ValueChanged<String> onGuest;
-  final void Function(String mac, bool pause) onPause;
-
+  final bool loading;
+  final bool failed;
+  final VoidCallback? onTryAgain;
+  final Widget? banner;
   final Set<String> pending;
+  final Set<String> busyMacs;
+  final ValueChanged<GuestNet>? onNet;
+  final void Function(GuestNet net, bool on)? onToggle;
+  final VoidCallback? onShare;
+  final VoidCallback? onSetUp;
+  final ValueChanged<GuestOnline>? onOpen;
+  final ValueChanged<GuestOnline>? onPause;
+  final Future<void> Function()? onRefresh;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(final BuildContext context) {
     final ks = context.ks;
-    if (networks.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(height: 8),
-          Text(
+    final anyOn = nets.any((n) => n.enabled);
+    return KsPage(
+      title: 'Guest Wi-Fi',
+      subtitle: "Visitors get internet but can't see your devices",
+      onRefresh: onRefresh,
+      children: [
+        ?banner,
+        if (nets.isEmpty && loading)
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Text(
+              'Reading the Wi-Fi settings…',
+              style: KeystoneType.body(ks.mu),
+            ),
+          )
+        else if (nets.isEmpty && failed)
+          KsNote(
+            "Couldn't read the Wi-Fi settings.",
+            action: 'Try again',
+            onAction: onTryAgain,
+          )
+        else if (nets.isEmpty) ...[
+          const KsNote(
             "There's no guest network yet. Visitors would get their own "
             "Wi-Fi name and password, and couldn't see your devices.",
-            style: KeystoneType.body(ks.tx2),
           ),
-          const SizedBox(height: 20),
           if (canEdit)
             FilledButton(
               onPressed: onSetUp,
               child: const Text('Set up guest Wi-Fi'),
             )
           else
-            const KsBanner(
+            const KsNote(
               "This sign-in can't change Wi-Fi. Sign in as root to set it up.",
             ),
-        ],
-      );
-    }
-    final anyOn = networks.any((n) => n.enabled);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const KsSection('Guest networks'),
-        for (final n in networks)
-          KsRow(
-            title: n.name,
-            subtitle: n.line,
-            chevron: false,
-            onTap: canEdit ? () => onEdit(n.id) : null,
-            trailing: pending.contains(n.id)
-                ? const SizedBox(
-                    width: 48,
-                    height: 24,
-                    child: Center(
-                      child: SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  )
-                : Switch(
-                    value: n.enabled,
-                    onChanged: canEdit ? (v) => onToggle(n.id, v) : null,
-                  ),
-          ),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: anyOn ? onShare : null,
-          icon: const Icon(Icons.qr_code_2_rounded),
-          label: const Text('Share guest Wi-Fi'),
-        ),
-        if (!anyOn)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              'Turn a guest network on to share it.',
-              textAlign: TextAlign.center,
-              style: KeystoneType.caption(ks.mu),
-            ),
-          ),
-        KsSection(
-          'Guests online${guests.isEmpty ? '' : ' · ${guests.length}'}',
-        ),
-        if (guests.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              'Nobody is on guest Wi-Fi right now.',
-              style: KeystoneType.body(ks.mu),
-            ),
-          )
-        else
-          for (final g in guests)
+        ] else ...[
+          const KsSection('Guest networks'),
+          for (final net in nets)
             KsRow(
-              title: g.name,
-              subtitle: g.paused ? 'Paused · ${g.line}' : g.line,
-              onTap: () => onGuest(g.mac),
+              title: net.name,
+              subtitle: net.line,
               chevron: false,
-              trailing: pending.contains(g.mac)
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : TextButton(
-                      onPressed: canEdit
-                          ? () => onPause(g.mac, !g.paused)
+              onTap: onNet == null ? null : () => onNet!(net),
+              trailing: pending.contains(net.id)
+                  ? const Busy()
+                  : Switch(
+                      value: net.enabled,
+                      onChanged: canEdit && onToggle != null
+                          ? (on) => onToggle!(net, on)
                           : null,
-                      child: Text(g.paused ? 'Resume' : 'Pause'),
                     ),
             ),
-        if (canEdit)
-          KsRow(
-            title: 'Add another guest network',
-            subtitle: 'For example one on each band',
-            leading: Icon(Icons.add_rounded, color: ks.mu),
-            onTap: onSetUp,
+          gap(16),
+          FilledButton.icon(
+            onPressed: anyOn ? onShare : null,
+            icon: const Icon(LucideIcons.qrCode, size: 20),
+            label: const Text('Share guest Wi-Fi'),
           ),
-        const SizedBox(height: 16),
-        Text(
-          "Guests get the internet only. They can't reach your devices, "
-          "this router's settings, or each other.",
-          style: KeystoneType.caption(ks.mu),
-        ),
+          if (!anyOn)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Turn a guest network on to share it.',
+                style: KeystoneType.caption(ks.mu),
+              ),
+            ),
+          KsSection('Guests online · ${online.length}'),
+          if (online.isEmpty)
+            const KsNote('Nobody is on guest Wi-Fi right now.')
+          else
+            for (final g in online)
+              KsRow(
+                title: g.name,
+                subtitle: g.line,
+                chevron: false,
+                onTap: onOpen == null ? null : () => onOpen!(g),
+                trailing: busyMacs.contains(g.mac)
+                    ? const Busy()
+                    : TextButton(
+                        onPressed: onPause == null ? null : () => onPause!(g),
+                        child: Text(g.paused ? 'Resume' : 'Pause'),
+                      ),
+              ),
+          if (canEdit)
+            KsRow(
+              title: 'Add another guest network',
+              subtitle: 'For example one on each band',
+              onTap: onSetUp,
+            ),
+          gap(16),
+          Text(
+            "Guests get the internet only. They can't reach your devices, "
+            "this router's settings, or each other.",
+            style: KeystoneType.caption(ks.mu),
+          ),
+        ],
       ],
     );
   }
@@ -191,144 +197,208 @@ class GuestWifiManagementScreen extends ConsumerStatefulWidget {
   const GuestWifiManagementScreen({super.key});
 
   @override
-  ConsumerState<GuestWifiManagementScreen> createState() =>
-      _GuestWifiManagementScreenState();
+  ConsumerState<GuestWifiManagementScreen> createState() => _GuestState();
 }
 
-class _GuestWifiManagementScreenState
-    extends ConsumerState<GuestWifiManagementScreen> {
-  final _pending = <String>{};
+class _GuestState extends ConsumerState<GuestWifiManagementScreen> {
+  final Set<String> _busy = {};
+  final Set<String> _busyMacs = {};
+  final Map<String, bool> _override = {};
+  Object? _seen;
 
-  Future<void> _busy(String key, Future<bool> Function() work) async {
-    setState(() => _pending.add(key));
-    final ok = await work();
-    if (!mounted) return;
-    setState(() => _pending.remove(key));
-    if (!ok) {
-      ksSay(context, "The router didn't take that. Nothing was changed.");
+  Future<void> _refresh(String? id) {
+    final wifi = ref.read(wifiProvider(id).notifier);
+    final devices = ref.read(devicesProvider(id).notifier);
+    return _reload(wifi.refresh, devices.refresh);
+  }
+
+  Future<void> _reload(
+    Future<void> Function() wifi,
+    Future<void> Function() devices,
+  ) async {
+    Future<void> quiet(Future<void> Function() run) async {
+      try {
+        await run();
+      } catch (_) {}
+    }
+
+    await Future.wait([quiet(wifi), quiet(devices)]);
+  }
+
+  Future<void> _toggle(
+    String? id,
+    WifiData? data,
+    DevicesData? devices,
+    WifiNetwork net,
+    bool on,
+  ) async {
+    final name = net.ssid ?? '';
+    var direct = false;
+    if (!on) {
+      final n = stationsOf(devices, data, net).length;
+      if (n > 0) {
+        final ok = await ksConfirm(
+          context,
+          title: 'Turn off $name?',
+          body: '$n ${n == 1 ? 'guest' : 'guests'} will lose Wi-Fi.',
+          action: 'Turn off',
+          danger: true,
+        );
+        if (!ok || !mounted) return;
+      }
+      final (fresh, phone) = await locatePhone(ref, id);
+      direct = phoneOn(phone, fresh, data, net);
+    }
+    final slot = net.id!;
+    final messenger = ScaffoldMessenger.of(context);
+    final reviewer = ref.read(reviewerProvider);
+    final wifi = ref.read(wifiProvider(id).notifier);
+    final devs = ref.read(devicesProvider(id).notifier);
+    final writer = WifiWriter.of(ref);
+    setState(() => _busy.add(slot));
+    try {
+      final result = await writer.setNetworkDisabled(
+        slot,
+        !on,
+        what: name,
+        direct: direct,
+      );
+      if (reviewer && mounted) _override[slot] = on;
+      final text = applyText(result, direct: direct);
+      if (text != null) say(messenger, text);
+    } catch (_) {
+      say(messenger, "The router didn't take that. Nothing was changed.");
+    } finally {
+      if (mounted) setState(() => _busy.remove(slot));
+      if (!reviewer) await _reload(wifi.refresh, devs.refresh);
     }
   }
 
-  void _page(Widget page) => Navigator.of(
-    context,
-  ).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => page));
+  Future<void> _pause(String? id, GuestOnline g) async {
+    if (g.paused && parentalHolds(ref, g.mac)) {
+      ksSay(context, heldText);
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    final controls = ref.read(deviceControlsProvider(id).notifier);
+    final devs = ref.read(devicesProvider(id).notifier);
+    setState(() => _busyMacs.add(g.mac));
+    try {
+      if (!await controls.pause(g.mac, pause: !g.paused)) {
+        say(messenger, "The router didn't take that. Nothing was changed.");
+      }
+    } finally {
+      if (mounted) setState(() => _busyMacs.remove(g.mac));
+      try {
+        await devs.refresh();
+      } catch (_) {}
+    }
+  }
+
+  String _netLine(WifiData? data, WifiNetwork n, int guests) => [
+    bandLabel(radioOf(data, n.radio)),
+    needsPassword(securityOf(n.encryption)) ? 'password' : 'no password',
+    guests == 0 ? 'no guests' : (guests == 1 ? '1 guest' : '$guests guests'),
+  ].join(' · ');
 
   @override
-  Widget build(BuildContext context) {
-    final app = ref.watch(appStateProvider);
-    final overview = WirelessOverview.fromDashboardData(
-      app.dashboardData,
-      isReviewerMode: app.reviewerModeEnabled,
-    );
-    final canEdit =
-        (app.capabilities?.hasUciWriteAccess ?? true) &&
-        app.isAdministrativeUser;
-    final found = [
-      for (final r in overview.radios)
-        for (final i in r.interfaces)
-          if (i.isGuestInterface(
-            app.customGuestSections,
-            app.excludedGuestSections,
-          ))
-            (r, i),
+  Widget build(final BuildContext context) {
+    final id = ref.watch(activeRouterIdProvider);
+    final wifiAsync = ref.watch(wifiProvider(id));
+    final session = ref.watch(sessionProvider).valueOrNull;
+    final load = wifiLoadOf(wifiAsync, session);
+    final wifi = wifiAsync.valueOrNull;
+    final devices = ref.watch(devicesProvider(id)).valueOrNull?.data;
+    final apply = ref.watch(wifiApplyProvider(id));
+    if (!identical(wifi, _seen)) {
+      _seen = wifi;
+      _override.clear();
+    }
+    final data = wifi?.data;
+    const custom = <String>{};
+    const excluded = <String>{};
+    final guestNets = [
+      for (final n in apsOf(data))
+        if (n.id != null && isGuest(n, custom, excluded)) n,
     ];
-    final paused = app.pausedInternetMacs
-        .map(ClientNamingHelper.normalizeMac)
-        .toSet();
-
-    final networks = [
-      for (final (r, i) in found)
+    final canEdit = canEditWifi(ref.watch(accessProvider).valueOrNull);
+    final online = <GuestOnline>[];
+    for (final n in guestNets) {
+      for (final d in stationsOf(devices, data, n)) {
+        final mac = d.mac;
+        if (mac == null) continue;
+        final signal = signalWord(d.signal?.round());
+        final base = [n.ssid ?? '', ?signal].join(' · ');
+        online.add(
+          GuestOnline(
+            mac: mac,
+            name: clientLabel(mac, hostname: d.name ?? d.hostname),
+            line: d.paused == true ? 'Paused · $base' : base,
+            paused: d.paused == true,
+          ),
+        );
+      }
+    }
+    final nets = [
+      for (final n in guestNets)
         GuestNet(
-          id: i.sectionName,
-          name: i.ssid.isEmpty ? '(no name)' : i.ssid,
-          line: [
-            r.bandLabel,
-            i.securityMode == WifiSecurityMode.open
-                ? 'no password'
-                : 'password',
-            switch (i.stations.length) {
-              0 => 'no guests',
-              1 => '1 guest',
-              final n => '$n guests',
-            },
-          ].join(' · '),
-          enabled: i.isEnabled && !r.isDisabled,
+          id: n.id!,
+          name: (n.ssid ?? '').isEmpty ? '(no name)' : n.ssid!,
+          line: _netLine(data, n, stationsOf(devices, data, n).length),
+          enabled: _override[n.id] ?? isEnabled(data, n),
+          guests: stationsOf(devices, data, n).length,
         ),
     ];
-    final guests = [
-      for (final (_, i) in found)
-        for (final st in i.stations)
-          () {
-            final mac = ClientNamingHelper.normalizeMac(st.macAddress);
-            final c = app.findClientByMac(st.macAddress);
-            return GuestOnline(
-              mac: mac,
-              name: c?.displayName ?? st.macAddress,
-              line: [i.ssid, ?signalWord(st.signalDbm)].join(' · '),
-              paused: paused.contains(mac),
-            );
-          }(),
-    ];
+    WifiNetwork? find(String netId) {
+      for (final n in guestNets) {
+        if (n.id == netId) return n;
+      }
+      return null;
+    }
 
-    return PopScope(
-      canPop: !app.isAccessControlPendingConfirmation,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        final canExit = await LuciGuardrail.confirmStagedChangesOrExit(
-          context,
-          app,
-        );
-        if (canExit && context.mounted) Navigator.pop(context);
-      },
-      child: KsPage(
-        title: 'Guest Wi-Fi',
-        subtitle: "Visitors get internet but can't see your devices",
-        onRefresh: () => app.fetchDashboardData(force: true),
-        children: [
-          const WirelessRollbackBanner(),
-          GuestWifiView(
-            networks: networks,
-            guests: guests,
-            canEdit: canEdit,
-            pending: _pending,
-            onToggle: (id, on) async {
-              final hit = found.where((f) => f.$2.sectionName == id).first;
-              if (!on && hit.$2.stations.isNotEmpty) {
-                final n = hit.$2.stations.length;
-                final ok = await ksConfirm(
-                  context,
-                  title: 'Turn off ${hit.$2.ssid}?',
-                  body: '$n guest${n == 1 ? '' : 's'} will lose Wi-Fi.',
-                  action: 'Turn off',
-                  danger: true,
-                );
-                if (!ok || !mounted) return;
+    return VisibleWhile(
+      screen: 'wifi',
+      child: VisibleWhile(
+        screen: 'devices',
+        child: GuestWifiView(
+          nets: nets,
+          online: online,
+          canEdit: canEdit,
+          loading: load.loading,
+          failed: load.failed,
+          onTryAgain: () => _refresh(id),
+          banner: WirelessRollbackBanner(canEdit: canEdit),
+          pending: {..._busy, ...apply.ids},
+          busyMacs: _busyMacs,
+          onNet: (net) => ksFormRoute<bool>(
+            context,
+            NetworkForm(mode: NetworkFormMode.edit, networkId: net.id),
+          ),
+          onToggle: (net, on) {
+            final n = find(net.id);
+            if (n != null) _toggle(id, data, devices, n, on);
+          },
+          onShare: () {
+            for (final n in nets) {
+              if (n.enabled) {
+                shareNetwork(context, ref, n.id);
+                return;
               }
-              await _busy(
-                id,
-                () => app.setSsidEnabled(id, on, context: context),
-              );
-            },
-            onEdit: (id) {
-              final hit = found.where((f) => f.$2.sectionName == id).first;
-              _page(EditSsidDialog(radio: hit.$1, interface: hit.$2));
-            },
-            onShare: () {
-              final on = found.where((f) => f.$2.isEnabled).firstOrNull;
-              if (on != null) shareNetwork(context, ref, on.$2);
-            },
-            onSetUp: () =>
-                _page(ProvisionGuestNetworkDialog(radios: overview.radios)),
-            onGuest: (mac) => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => DeviceScreen(mac: mac)),
-            ),
-            onPause: (mac, pause) => _busy(
-              mac,
-              () =>
-                  app.pauseClientInternet(mac, pause: pause, context: context),
+            }
+          },
+          onSetUp: () => ksFormRoute<bool>(
+            context,
+            NetworkForm(
+              mode: NetworkFormMode.guest,
+              radio: data?.radios.firstOrNull?.id,
             ),
           ),
-        ],
+          onOpen: (g) => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => DeviceScreen(mac: g.mac)),
+          ),
+          onPause: (g) => _pause(id, g),
+          onRefresh: () => _refresh(id),
+        ),
       ),
     );
   }

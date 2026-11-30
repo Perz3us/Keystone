@@ -1,0 +1,9 @@
+luci-app-advanced-reboot
+Copyright (C) 2017-2026 MOSSDeF, Stan Grishin <stangri@melmac.ca>
+Copyright (C) OpenWrt Contributors
+Repository: https://github.com/openwrt/luci/tree/master/applications/luci-app-advanced-reboot
+License: AGPL-3.0-or-later
+
+Keystone's Other firmware feature uses the dual-firmware partition discovery, bootloader environment inspection (boot_part, boot_part_ready, DualImageFlag) and read-only alternate partition mounting approach of luci-app-advanced-reboot, and calls its luci.advanced-reboot rpcd object when the router has it installed.
+
+luci-app-advanced-reboot is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See https://www.gnu.org/licenses/agpl-3.0.html for details.

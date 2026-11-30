@@ -1,0 +1,4 @@
+{
+ "code": 0,
+ "stdout": "Mem: 100000K used, 50000K free, 0K shrd, 0K buff, 0K cached\nCPU:  10% usr   5% sys   0% nic  85% idle   0% io   0% irq   0% sirq\nLoad average: 0.10 0.05 0.01 1/100 1234\n  PID  PPID USER     STAT   VSZ %VSZ CPU %CPU COMMAND\n 1234     1 root     R     1604   0%   2  12% /usr/sbin/uhttpd -f\n  100     1 root     S     5000   1%   0   3% /sbin/procd\n"
+}

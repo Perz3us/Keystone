@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-enum RouterDistribution {
+enum FirmwareFamily {
   openWrt,
   immortalWrt,
   glInet,
@@ -13,203 +13,135 @@ enum RouterDistribution {
   custom,
 }
 
-class FirmwareReleaseInfo {
-  final RouterDistribution distribution;
-  final String distributionName;
-  final String version;
-  final String channel;
-  final String rawDescription;
-  final String? baseOpenWrtVersion;
-
-  const FirmwareReleaseInfo({
-    required this.distribution,
-    required this.distributionName,
+class FirmwareIdentity {
+  const FirmwareIdentity({
+    required this.family,
+    required this.familyName,
     required this.version,
     required this.channel,
-    required this.rawDescription,
-    this.baseOpenWrtVersion,
+    required this.description,
+    this.openWrtBase,
   });
 
-  String get displayName {
-    if (version.isEmpty || version == 'N/A') {
-      return distributionName;
-    }
-    if (version.toLowerCase().startsWith(distributionName.toLowerCase())) {
-      return version;
-    }
-    return '$distributionName $version';
+  final FirmwareFamily family;
+  final String familyName;
+  final String version;
+  final String channel;
+  final String description;
+  final String? openWrtBase;
+
+  String get label {
+    if (version.isEmpty || version == 'N/A') return familyName;
+    return version.toLowerCase().startsWith(familyName.toLowerCase())
+        ? version
+        : '$familyName $version';
   }
 }
 
-String deriveReleaseChannel(dynamic releaseInput) {
-  if (releaseInput == null) {
-    return 'stable';
-  }
-
-  String combined = '';
-  if (releaseInput is Map) {
-    if (releaseInput.isEmpty) return 'stable';
-    final buffer = StringBuffer();
-    for (final entry in releaseInput.entries) {
-      if (entry.value != null) {
-        buffer
-          ..write(' ')
-          ..write(entry.key.toString().toLowerCase())
-          ..write('=')
-          ..write(entry.value.toString().toLowerCase());
-      }
-    }
-    combined = buffer.toString();
-  } else {
-    combined = releaseInput.toString().toLowerCase().trim();
-  }
-
-  if (combined.isEmpty) {
-    return 'stable';
-  }
-
-  if (combined.contains('snapshot') ||
-      combined.contains('git-') ||
-      combined.contains('dev') ||
-      combined.contains('master') ||
-      combined.contains('nightly')) {
-    return 'snapshot';
-  }
-
-  final hasSemver = RegExp(r'\b\d+\.\d+').hasMatch(combined);
-  final hasRevisionOnly = RegExp(r'\b[rR]\d{4,6}-').hasMatch(combined);
-  if (hasRevisionOnly && !hasSemver) {
-    return 'snapshot';
-  }
-
-  final rcRegex = RegExp(
-    r'(?:^|[\s\-_.\/])rc[\d\-_.]*|release[\-_.]?candidate',
-    caseSensitive: false,
-  );
-  if (combined.contains('-rc') ||
-      combined.contains('_rc') ||
-      combined.contains('.rc') ||
-      rcRegex.hasMatch(combined)) {
-    if (!combined.contains('source') &&
-        !combined.contains('search') &&
-        !combined.contains('arch')) {
-      return 'rc';
-    }
-  }
-
-  if (combined.contains('beta')) {
-    return 'beta';
-  }
-
-  if (combined.contains('alpha')) {
-    return 'alpha';
-  }
-
-  if (combined.contains('testing')) {
-    return 'testing';
-  }
-
-  return 'stable';
+String _lowerText(Object input) {
+  if (input is! Map) return input.toString().toLowerCase().trim();
+  final out = StringBuffer();
+  input.forEach((key, value) {
+    if (value == null) return;
+    out.write(' ${'$key'.toLowerCase()}=${'$value'.toLowerCase()}');
+  });
+  return out.toString();
 }
 
-FirmwareReleaseInfo deriveDistributionInfo(
-  dynamic releaseInput, {
-  String? model,
-  String? descriptionOverride,
-}) {
-  Map<String, dynamic> releaseMap = {};
-  String rawString = '';
+final _dottedVersion = RegExp(r'\b\d+\.\d+');
+final _buildRevision = RegExp(r'\b[rR]\d{4,6}-');
+final _rcWord = RegExp(
+  r'(^|[^a-z0-9])rc(\d|[-_.]|$)|release.?candidate',
+  caseSensitive: false,
+);
 
-  if (releaseInput is Map<String, dynamic>) {
-    releaseMap = releaseInput;
-  } else if (releaseInput is Map) {
-    releaseMap = Map<String, dynamic>.from(releaseInput);
-  } else if (releaseInput != null) {
-    rawString = releaseInput.toString();
+String releaseChannelOf(Object? release) {
+  if (release == null) return 'stable';
+  final text = _lowerText(release);
+  if (text.isEmpty) return 'stable';
+  final looksLikeBuild =
+      const [
+        'snapshot',
+        'git-',
+        'dev',
+        'master',
+        'nightly',
+      ].any(text.contains) ||
+      (_buildRevision.hasMatch(text) && !_dottedVersion.hasMatch(text));
+  if (looksLikeBuild) return 'snapshot';
+  final rcMarked =
+      const ['-rc', '_rc', '.rc'].any(text.contains) || _rcWord.hasMatch(text);
+  if (rcMarked && !const ['source', 'search', 'arch'].any(text.contains)) {
+    return 'rc';
   }
+  return const [
+    'beta',
+    'alpha',
+    'testing',
+  ].firstWhere(text.contains, orElse: () => 'stable');
+}
 
-  final distRaw = (releaseMap['distribution'] ?? '').toString().trim();
-  final versionRaw = (releaseMap['version'] ?? '').toString().trim();
-  final descRaw =
-      (descriptionOverride ?? releaseMap['description'] ?? rawString)
-          .toString()
-          .trim();
-  final modelRaw = (model ?? '').trim();
+const _knownFamilies = <(FirmwareFamily, String, List<String>)>[
+  (FirmwareFamily.immortalWrt, 'ImmortalWrt', ['immortalwrt']),
+  (FirmwareFamily.glInet, 'GL.iNet', ['gl.inet', 'gl-inet', 'glinet']),
+  (FirmwareFamily.iStoreOS, 'iStoreOS', ['istoreos']),
+  (FirmwareFamily.xWrt, 'X-WRT', ['x-wrt', 'xwrt']),
+  (FirmwareFamily.ddWrt, 'DD-WRT', ['dd-wrt', 'ddwrt']),
+  (FirmwareFamily.tomato, 'Tomato', ['tomato']),
+  (FirmwareFamily.pandoraBox, 'PandoraBox', ['pandorabox']),
+  (FirmwareFamily.lede, 'LEDE', ['lede']),
+];
 
-  final combinedSearch = '$distRaw $versionRaw $descRaw $modelRaw'
-      .toLowerCase();
-
-  RouterDistribution dist = RouterDistribution.openWrt;
-  String distName = 'OpenWrt';
-
-  if (combinedSearch.contains('immortalwrt')) {
-    dist = RouterDistribution.immortalWrt;
-    distName = 'ImmortalWrt';
-  } else if (combinedSearch.contains('gl.inet') ||
-      combinedSearch.contains('gl-inet') ||
-      combinedSearch.contains('glinet') ||
-      modelRaw.toLowerCase().startsWith('gl-')) {
-    dist = RouterDistribution.glInet;
-    distName = 'GL.iNet';
-  } else if (combinedSearch.contains('istoreos')) {
-    dist = RouterDistribution.iStoreOS;
-    distName = 'iStoreOS';
-  } else if (combinedSearch.contains('x-wrt') ||
-      combinedSearch.contains('xwrt')) {
-    dist = RouterDistribution.xWrt;
-    distName = 'X-WRT';
-  } else if (combinedSearch.contains('dd-wrt') ||
-      combinedSearch.contains('ddwrt')) {
-    dist = RouterDistribution.ddWrt;
-    distName = 'DD-WRT';
-  } else if (combinedSearch.contains('freshtomato') ||
-      combinedSearch.contains('tomato')) {
-    dist = RouterDistribution.tomato;
-    distName = combinedSearch.contains('freshtomato')
-        ? 'FreshTomato'
-        : 'Tomato';
-  } else if (combinedSearch.contains('pandorabox')) {
-    dist = RouterDistribution.pandoraBox;
-    distName = 'PandoraBox';
-  } else if (combinedSearch.contains('lede')) {
-    dist = RouterDistribution.lede;
-    distName = 'LEDE';
-  } else if (distRaw.isNotEmpty && distRaw != 'OpenWrt') {
-    dist = RouterDistribution.custom;
-    distName = distRaw;
+(FirmwareFamily, String) _familyOf(String text, String named, String board) {
+  for (final (family, name, words) in _knownFamilies) {
+    final glBoard = family == FirmwareFamily.glInet && board.startsWith('gl-');
+    if (!glBoard && !words.any(text.contains)) continue;
+    final fresh =
+        family == FirmwareFamily.tomato && text.contains('freshtomato');
+    return (family, fresh ? 'FreshTomato' : name);
   }
-
-  String? baseOpenWrt;
-  final baseMatch = RegExp(
-    r'OpenWrt\s+(\d+\.\d+(?:\.\d+)?)',
-    caseSensitive: false,
-  ).firstMatch(descRaw);
-  if (baseMatch != null && dist != RouterDistribution.openWrt) {
-    baseOpenWrt = 'OpenWrt ${baseMatch.group(1)}';
+  if (named.isNotEmpty && named != 'OpenWrt') {
+    return (FirmwareFamily.custom, named);
   }
+  return (FirmwareFamily.openWrt, 'OpenWrt');
+}
 
-  String finalVersion = versionRaw.isNotEmpty ? versionRaw : 'N/A';
-  if (finalVersion == 'N/A' && rawString.isNotEmpty) {
-    final vMatch = RegExp(
-      r'\b\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?',
-    ).firstMatch(rawString);
-    if (vMatch != null) {
-      finalVersion = vMatch.group(0)!;
-    } else {
-      finalVersion = rawString;
-    }
-  }
+final _openWrtBaseRe = RegExp(
+  r'openwrt\s+([0-9]+[.][0-9]+([.][0-9]+)?)',
+  caseSensitive: false,
+);
+final _anyVersion = RegExp(r'\b\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?');
 
-  final channel = deriveReleaseChannel(
-    releaseMap.isNotEmpty ? releaseMap : descRaw,
+FirmwareIdentity identifyFirmware(Object? release, {String? model}) {
+  final fields = release is Map
+      ? {for (final e in release.entries) '${e.key}': e.value}
+      : const <String, Object?>{};
+  final plain = release is Map || release == null ? '' : '$release';
+  String field(String key) => '${fields[key] ?? ''}'.trim();
+
+  final named = field('distribution');
+  final reported = field('version');
+  final description = '${fields['description'] ?? plain}'.trim();
+  final board = (model ?? '').trim();
+  final (family, name) = _familyOf(
+    '$named $reported $description $board'.toLowerCase(),
+    named,
+    board.toLowerCase(),
   );
 
-  return FirmwareReleaseInfo(
-    distribution: dist,
-    distributionName: distName,
-    version: finalVersion,
-    channel: channel,
-    rawDescription: descRaw.isNotEmpty ? descRaw : '$distName $finalVersion',
-    baseOpenWrtVersion: baseOpenWrt,
+  var version = reported.isEmpty ? 'N/A' : reported;
+  if (version == 'N/A' && plain.isNotEmpty) {
+    version = _anyVersion.firstMatch(plain)?.group(0) ?? plain;
+  }
+  final base = _openWrtBaseRe.firstMatch(description);
+  return FirmwareIdentity(
+    family: family,
+    familyName: name,
+    version: version,
+    channel: releaseChannelOf(fields.isNotEmpty ? fields : description),
+    description: description.isEmpty ? '$name $version' : description,
+    openWrtBase: base != null && family != FirmwareFamily.openWrt
+        ? 'OpenWrt ${base.group(1)}'
+        : null,
   );
 }

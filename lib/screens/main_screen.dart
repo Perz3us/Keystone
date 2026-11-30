@@ -1,535 +1,428 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'dart:async';
-import 'dart:ui';
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/background/notifier.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alerts_screen.dart';
-import 'package:yet_another_luci_app/utils/error_words.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/addons/addons.dart';
-import 'package:yet_another_luci_app/services/app_update.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
 import 'package:flutter/services.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/screens/home/home_tab.dart';
-import 'package:yet_another_luci_app/screens/devices/devices_tab.dart';
-import 'package:yet_another_luci_app/screens/more/more_tab.dart';
-import 'package:yet_another_luci_app/screens/wifi/wifi_tab.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/widgets/scroll_jitter_guard.dart';
-import 'package:yet_another_luci_app/design/breakpoints.dart';
-import 'package:yet_another_luci_app/utils/gateway_utils.dart';
-import 'package:yet_another_luci_app/services/secure_storage_service.dart';
-import 'package:yet_another_luci_app/screens/sign_in/sign_in_screen.dart';
-import 'package:yet_another_luci_app/utils/os_platform_integration.dart';
-import 'package:yet_another_luci_app/l10n/app_localizations.dart';
+import 'package:keystone/core/theme_prefs.dart';
+import 'package:keystone/background/notifier.dart';
+import 'package:keystone/core/net/errors.dart';
+import 'package:keystone/core/poll/link.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/core/reboot.dart';
+import 'package:keystone/core/reviewer.dart';
+import 'package:keystone/design/breakpoints.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/l10n/app_localizations.dart';
+import 'package:keystone/modules/noobwrt/addons/addons.dart';
+import 'package:keystone/modules/noobwrt/alerts/alerts_screen.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
+import 'package:keystone/screens/devices/devices_tab.dart';
+import 'package:keystone/screens/home/home_tab.dart';
+import 'package:keystone/screens/more/more_tab.dart';
+import 'package:keystone/screens/sign_in/sign_in_screen.dart';
+import 'package:keystone/screens/wifi/wifi_tab.dart';
+import 'package:keystone/utils/app_update.dart';
+import 'package:keystone/utils/os_platform_integration.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+const Curve _ease = Cubic(0.25, 1, 0.5, 1);
+
+const List<int> _tabs = <int>[0, 2, 3, 4];
+
+int _clean(int tab) {
+  final bounded = tab.clamp(0, 4);
+  return bounded == 1 ? 0 : bounded;
+}
 
 class MainScreen extends ConsumerStatefulWidget {
-  final int? initialTab;
-  const MainScreen({super.key, this.initialTab});
+  const MainScreen({super.key, this.initialTab = 0});
+
+  final int initialTab;
 
   @override
   ConsumerState<MainScreen> createState() => _MainScreenState();
 }
 
-class _MainScreenState extends ConsumerState<MainScreen>
-    with WidgetsBindingObserver {
-  int _selectedIndex = 0;
-  final Set<int> _activatedTabs = {0};
-  final List<int> _tabHistory = [0];
-  bool _isRedirectingToLogin = false;
-
+class _MainScreenState extends ConsumerState<MainScreen> {
+  late int _tab = _clean(widget.initialTab);
+  late final List<int> _trail = <int>[_tab];
   late final PageController _pages = PageController(
-    initialPage: _dockTabs.contains(_selectedIndex)
-        ? _dockTabs.indexOf(_selectedIndex)
-        : 0,
+    initialPage: _tabs.indexOf(_tab),
   );
+  bool _leaving = false;
+  String? _shownRouter;
+  String? _addonsFor;
+  int _lastRetry = 0;
+  StreamSubscription<bool>? _backNews;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    AppUpdateChecker.instance.checkDaily();
-    alertTaps.addListener(_openAlerts);
-    if (alertTaps.value > 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _openAlerts());
-    }
-    if (widget.initialTab != null) {
-      _selectedIndex = widget.initialTab!.clamp(0, 4);
-    }
-    _activatedTabs.add(_selectedIndex);
-    _tabHistory.clear();
-    _tabHistory.add(_selectedIndex);
-    if (_selectedIndex != 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          ref.read(appStateProvider).setDashboardTabActive(false);
-        }
-      });
-    }
+    _backNews = ref
+        .read(rebootProvider.notifier)
+        .backOnline
+        .listen(_backOnline);
+    alertTaps.addListener(_alertTapped);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _started());
   }
-
-  AppState? _appState;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final newAppState = ref.read(appStateProvider);
-    if (_appState != newAppState) {
-      _appState?.removeRouterBackOnlineListener(_handleRouterBackOnline);
-      _appState = newAppState;
-      _appState?.addRouterBackOnlineListener(_handleRouterBackOnline);
-    }
-  }
-
-  void _openAlerts() {
-    if (!mounted || ref.read(appStateProvider).reviewerModeEnabled) return;
-    openAlerts(context, ref.read(appStateProvider));
+  void didUpdateWidget(MainScreen old) {
+    super.didUpdateWidget(old);
+    if (old.initialTab == widget.initialTab) return;
+    final next = _clean(widget.initialTab);
+    _trail
+      ..remove(next)
+      ..add(next);
+    _tab = next;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(activeTabProvider.notifier).set(next);
+      _syncPage();
+    });
   }
 
   @override
   void dispose() {
-    alertTaps.removeListener(_openAlerts);
-    _appState?.removeRouterBackOnlineListener(_handleRouterBackOnline);
-    WidgetsBinding.instance.removeObserver(this);
-    _appState?.pauseThroughputTimer();
+    alertTaps.removeListener(_alertTapped);
+    unawaited(_backNews?.cancel());
     _pages.dispose();
     super.dispose();
   }
 
-  void _handleRouterBackOnline(bool success) {
+  void _started() {
     if (!mounted) return;
-    if (success) {
-      ksSay(context, 'The router is back. Reconnecting…');
-    } else {
-      ksSay(context, 'The router hasn\'t come back yet. Check it has power.');
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    super.didChangeAppLifecycleState(state);
-    final appState = ref.read(appStateProvider);
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden) {
-      appState.pauseThroughputTimer();
-    } else if (state == AppLifecycleState.resumed) {
-      appState.handleAppResume();
-      if (_selectedIndex == 0) {
-        appState.resumeThroughputTimer(immediateTick: true);
-      } else {
-        appState.setDashboardTabActive(false);
+    ref.read(activeTabProvider.notifier).set(_tab);
+    unawaited(AppUpdateChecker.instance.checkDaily());
+    if (ref.read(reviewerProvider)) {
+      final reviewer = ref.read(reviewerProvider.notifier);
+      if (!reviewer.noticeShown) {
+        ksSay(context, 'This is the demo. Leave it from More.');
+        reviewer.noticeShown = true;
       }
+    } else {
+      if (alertTaps.value > 0) _alertTapped();
+      _onSession(ref.read(sessionProvider).valueOrNull);
     }
   }
 
-  @override
-  void didUpdateWidget(MainScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
+  void _backOnline(bool success) {
+    if (!mounted) return;
+    ksSay(
+      context,
+      success
+          ? 'The router is back. Reconnecting…'
+          : "The router hasn't come back yet. Check it has power.",
+    );
+  }
 
-    if (widget.initialTab != oldWidget.initialTab &&
-        widget.initialTab != null) {
-      _selectedIndex = widget.initialTab!.clamp(0, 4);
-      _activatedTabs.add(_selectedIndex);
-      _tabHistory.remove(_selectedIndex);
-      _tabHistory.add(_selectedIndex);
+  void _alertTapped() {
+    if (alertTaps.value == 0 || !mounted) return;
+    if (ref.read(reviewerProvider)) return;
+    alertTaps.value = 0;
+    unawaited(openAlerts(context, null));
+  }
+
+  void _onSession(SessionState? now) {
+    if (ref.read(reviewerProvider) || now == null) return;
+    if (now is SessionSignedIn) {
+      _shownRouter = now.routerId;
+      if (_addonsFor != now.routerId) {
+        _addonsFor = now.routerId;
+        unawaited(checkAddons(now.routerId, noobBusFrom(now.session)));
+      }
+      return;
     }
+    if (now is SessionSigningIn) return;
+    _addonsFor = null;
+    final lost = now is SessionSignedOut || _needsSignIn(now);
+    final elsewhere =
+        _shownRouter != null &&
+        now.routerId != null &&
+        now.routerId != _shownRouter;
+    if (!lost || elsewhere || _leaving) return;
+    _leaving = true;
+    final saved = ref.read(routersProvider).valueOrNull?.selected;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute<void>(
+          builder: (_) => SignInScreen(
+            address: saved?.host,
+            username: saved?.username,
+            password: saved?.password,
+          ),
+        ),
+        (_) => false,
+      );
+    });
+  }
+
+  bool _needsSignIn(SessionState state) {
+    if (state is! SessionFailed) return false;
+    return const {
+      CoreErrorKind.wrongPassword,
+      CoreErrorKind.certUntrusted,
+      CoreErrorKind.certChanged,
+    }.contains(state.error.kind);
+  }
+
+  void _show(int tab) {
+    if (tab != _tab) setState(() => _tab = tab);
+    ref.read(activeTabProvider.notifier).set(tab);
+    _syncPage();
   }
 
   void _syncPage() {
-    final page = _dockTabs.indexOf(_selectedIndex);
-    if (page < 0 || !_pages.hasClients) return;
-    final at = _pages.page;
-    if (at == null || (at - page).abs() < 0.01) return;
-    if ((at - page).abs() > 1.01 || MediaQuery.of(context).disableAnimations) {
-      _pages.jumpToPage(page);
+    if (!_pages.hasClients) return;
+    final target = _tabs.indexOf(_tab);
+    final from = _pages.page ?? target.toDouble();
+    if ((from - target).abs() < 0.01) return;
+    if ((from - target).abs() > 1 || MediaQuery.disableAnimationsOf(context)) {
+      _pages.jumpToPage(target);
     } else {
-      _pages.animateToPage(
-        page,
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
+      unawaited(
+        _pages.animateToPage(
+          target,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        ),
       );
     }
   }
 
-  void _onPageChanged(int page) {
-    final index = _dockTabs[page];
-    if (index == _selectedIndex) return;
-    _onItemTapped(index);
+  void _select(int wanted, {bool remember = true}) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final tab = _clean(wanted);
+    if (tab == _tab) return;
+    HapticFeedback.selectionClick();
+    if (remember) {
+      _trail
+        ..remove(tab)
+        ..add(tab);
+    }
+    _show(tab);
   }
 
-  void _onItemTapped(int index) {
-    FocusScope.of(context).unfocus();
-    final safeIndex = index.clamp(0, 4);
-    if (_selectedIndex == safeIndex) return;
-    unawaited(HapticFeedback.selectionClick());
-    setState(() {
-      _selectedIndex = safeIndex;
-      _activatedTabs.add(safeIndex);
-      _tabHistory.remove(safeIndex);
-      _tabHistory.add(safeIndex);
-    });
+  void _swiped(int page) => _select(_tabs[page]);
 
-    ref.read(appStateProvider).setDashboardTabActive(safeIndex == 0);
-  }
-
-  Future<bool?> _showExitConfirmationDialog(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
+  Future<void> _back() async {
+    if (_trail.length > 1) {
+      _trail.removeLast();
+      _select(_trail.last, remember: false);
+      return;
+    }
+    if (_tab != 0) {
+      _trail
+        ..clear()
+        ..add(0);
+      _select(0, remember: false);
+      return;
+    }
     final l10n = AppLocalizations.of(context);
-    return showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        actionsOverflowButtonSpacing: 8,
-        actionsOverflowDirection: VerticalDirection.down,
-        icon: Icon(
-          Icons.exit_to_app_rounded,
-          color: colorScheme.primary,
-          size: 28,
-        ),
-        title: Text(
-          l10n?.exitDialogTitle ?? 'Exit Keystone?',
-          style: theme.textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Text(
-            l10n?.exitDialogMessage ??
-                'Are you sure you want to exit the application?',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(l10n?.actionCancel ?? 'Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(l10n?.actionExit ?? 'Exit'),
-          ),
-        ],
-      ),
+    final leave = await ksConfirm(
+      context,
+      title: l10n?.leaveTitle ?? 'Exit Keystone?',
+      body: l10n?.leaveBody ?? 'Close Keystone now?',
+      action: l10n?.exit ?? 'Exit',
     );
+    if (leave && mounted) {
+      await closeApp();
+    }
+  }
+
+  void _retry() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastRetry < 1000) return;
+    _lastRetry = now;
+    final failed = ref.read(sessionProvider).valueOrNull is SessionFailed;
+    if (failed) {
+      unawaited(
+        ref
+            .read(sessionProvider.notifier)
+            .signIn()
+            .then((_) {}, onError: (Object _) {}),
+      );
+      return;
+    }
+    final id = ref.read(activeRouterIdProvider);
+    unawaited(ref.read(homeProvider(id).notifier).refresh());
   }
 
   @override
   Widget build(BuildContext context) {
-    final appState = ref.watch(appStateProvider);
-
-    if (appState.hasActiveSession) {
-      _isRedirectingToLogin = false;
-      unawaited(checkAddons(appState));
-    } else if (!appState.isLoading && !_isRedirectingToLogin) {
-      _isRedirectingToLogin = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        if (mounted &&
-            !ref.read(appStateProvider).hasActiveSession &&
-            !ref.read(appStateProvider).isLoading) {
-          final creds = await SecureStorageService().getCredentials();
-          final detectedGateway = await GatewayUtils.detectGatewayIp();
-
-          if (!mounted) return;
-          final currentState = ref.read(appStateProvider);
-          if (currentState.hasActiveSession || currentState.isLoading) {
-            _isRedirectingToLogin = false;
-            return;
-          }
-
-          final effectiveIp =
-              (creds['ipAddress'] != null && creds['ipAddress']!.isNotEmpty)
-              ? creds['ipAddress']
-              : detectedGateway;
-
-          if (!mounted || !context.mounted) return;
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(
-              builder: (context) => SignInScreen(
-                initialIp: effectiveIp,
-                initialUsername: creds['username'],
-                initialPassword: creds['password'],
-              ),
-            ),
-            (route) => false,
-          );
-        } else {
-          _isRedirectingToLogin = false;
-        }
-      });
-    }
-
-    if (appState.requestedTab != null &&
-        appState.requestedTab != _selectedIndex) {
-      final safeRequestedTab = appState.requestedTab!.clamp(0, 4);
-
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        FocusScope.of(context).unfocus();
-        setState(() {
-          _selectedIndex = safeRequestedTab;
-          _activatedTabs.add(safeRequestedTab);
-          _tabHistory.remove(safeRequestedTab);
-          _tabHistory.add(safeRequestedTab);
-        });
-        ref.read(appStateProvider).setDashboardTabActive(safeRequestedTab == 0);
-        appState.requestedTab = null;
-      });
-    }
-
-    if (appState.reviewerModeEnabled &&
-        !appState.hasShownReviewerNotice &&
-        !appState.isDashboardLoading &&
-        appState.dashboardData != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _checkAndShowReviewerNotice();
-      });
-    }
-
-    final isRebooting = appState.isRebooting;
-    final connectionStatus = appState.connectionStatus;
-    final colorScheme = Theme.of(context).colorScheme;
-    final isTablet = KsBreakpoints.isTablet(context);
-    final l10n = AppLocalizations.of(context);
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _syncPage();
+    ref.listen<AsyncValue<SessionState>>(
+      sessionProvider,
+      (_, next) => _onSession(next.valueOrNull),
+    );
+    ref.listen<int>(activeTabProvider, (_, next) {
+      if (next != _tab) _select(next);
     });
-    Widget tab(int index) {
-      _activatedTabs.add(index);
-      return switch (index) {
-        0 => HomeTab(isTabActive: _selectedIndex == 0),
-        2 => DevicesTab(isTabActive: _selectedIndex == 2),
-        3 => WifiTab(isTabActive: _selectedIndex == 3),
-        _ => const MoreTab(),
-      };
-    }
-
-    final body = ScrollJitterGuard(
-      child: PageView.builder(
-        controller: _pages,
-        itemCount: _dockTabs.length,
-        onPageChanged: _onPageChanged,
-        itemBuilder: (_, page) => _KeepTab(child: tab(_dockTabs[page])),
+    final ks = context.ks;
+    final tablet = KsBreakpoints.isTablet(context);
+    final rebooting = ref.watch(rebootProvider);
+    final routerId = ref.watch(activeRouterIdProvider);
+    final online = ref.watch(
+      homeProvider(
+        routerId,
+      ).select((r) => r.valueOrNull?.data?.devices?.online),
+    );
+    final labels = _labels(AppLocalizations.of(context));
+    final content = PageView(
+      controller: _pages,
+      onPageChanged: _swiped,
+      children: const [
+        _Keep(child: HomeTab()),
+        _Keep(child: DevicesTab()),
+        _Keep(child: WifiTab()),
+        _Keep(child: MoreTab()),
+      ],
+    );
+    final top = MediaQuery.paddingOf(context).top + kToolbarHeight;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_back());
+      },
+      child: Scaffold(
+        backgroundColor: ks.bg,
+        body: Stack(
+          children: [
+            tablet
+                ? _tabletBody(content, labels, online, rebooting, routerId)
+                : Column(
+                    children: [
+                      Expanded(child: content),
+                      _dock(ks, labels, online, rebooting, routerId),
+                    ],
+                  ),
+            Positioned(
+              top: top,
+              left: 0,
+              right: 0,
+              child: _Banner(visible: !rebooting, onRetry: _retry),
+            ),
+          ],
+        ),
       ),
     );
+  }
 
-    final showConnectivityBanner =
-        connectionStatus != RouterConnectionStatus.connected && !isRebooting;
+  List<String> _labels(AppLocalizations? l10n) => <String>[
+    l10n?.tabHome ?? 'Home',
+    l10n?.tabDevices ?? 'Devices',
+    l10n?.tabWifi ?? 'Wi-Fi',
+    l10n?.tabMore ?? 'More',
+  ];
 
-    final topOffset = MediaQuery.paddingOf(context).top + kToolbarHeight;
+  Widget _countBadge(int? online, Widget icon) => Badge(
+    isLabelVisible: online != null && online > 0,
+    label: Text(online != null && online > 99 ? '99+' : '$online'),
+    child: icon,
+  );
 
-    final contentWithBanner = Stack(
+  Widget _updateDot(Widget icon, String? routerId) {
+    final ks = context.ks;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        AppUpdateChecker.instance.available,
+        addonUpdates,
+      ]),
+      builder: (context, _) => Badge(
+        smallSize: 7,
+        backgroundColor: ks.ac,
+        isLabelVisible:
+            AppUpdateChecker.instance.available.value != null ||
+            addonUpdatesFor(routerId) > 0,
+        child: icon,
+      ),
+    );
+  }
+
+  Widget _tabletBody(
+    Widget content,
+    List<String> labels,
+    int? online,
+    bool rebooting,
+    String? routerId,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    const icons = <(IconData, IconData)>[
+      (LucideIcons.layoutDashboard, LucideIcons.layoutDashboard),
+      (LucideIcons.monitorSmartphone, LucideIcons.monitorSmartphone),
+      (LucideIcons.wifi, LucideIcons.wifi),
+      (LucideIcons.layoutGrid, LucideIcons.layoutGrid),
+    ];
+    Widget icon(int i, bool selected) {
+      final glyph = Icon(selected ? icons[i].$2 : icons[i].$1);
+      if (i == 1) return _countBadge(online, glyph);
+      if (i == 3) return _updateDot(glyph, routerId);
+      return glyph;
+    }
+
+    return Row(
       children: [
-        Positioned.fill(child: body),
-        Positioned(
-          top: topOffset,
-          left: 0,
-          right: 0,
-          child: IgnorePointer(
-            ignoring: !showConnectivityBanner,
-            child: AnimatedSlide(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOutCubic,
-              offset: showConnectivityBanner
-                  ? Offset.zero
-                  : const Offset(0, -0.6),
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeInOut,
-                opacity: showConnectivityBanner ? 1.0 : 0.0,
-                child: showConnectivityBanner
-                    ? _buildConnectivityBanner(
-                        context,
-                        connectionStatus,
-                        isDynamic: appState.useDynamicTheme,
-                      )
-                    : const SizedBox.shrink(),
+        LayoutBuilder(
+          builder: (context, box) => SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: box.maxHeight),
+              child: IntrinsicHeight(
+                child: NavigationRail(
+                  selectedIndex: _tabs.indexOf(_tab),
+                  labelType: NavigationRailLabelType.all,
+                  indicatorColor: scheme.primaryContainer,
+                  backgroundColor: scheme.surfaceContainer,
+                  selectedLabelTextStyle: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: scheme.primary,
+                  ),
+                  unselectedLabelTextStyle: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  onDestinationSelected: rebooting
+                      ? null
+                      : (i) => _select(_tabs[i]),
+                  destinations: [
+                    for (var i = 0; i < 4; i++)
+                      NavigationRailDestination(
+                        icon: icon(i, false),
+                        selectedIcon: icon(i, true),
+                        label: Text(labels[i]),
+                        disabled: rebooting && i != 3,
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
+        const VerticalDivider(width: 1, thickness: 1),
+        Expanded(child: content),
       ],
     );
-
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-
-        if (_tabHistory.length > 1) {
-          setState(() {
-            _tabHistory.removeLast();
-            final previousTab = _tabHistory.last;
-            _selectedIndex = previousTab;
-          });
-          ref.read(appStateProvider).setDashboardTabActive(_selectedIndex == 0);
-          return;
-        } else if (_selectedIndex != 0) {
-          setState(() {
-            _selectedIndex = 0;
-            _tabHistory.clear();
-            _tabHistory.add(0);
-          });
-          ref.read(appStateProvider).setDashboardTabActive(true);
-          return;
-        }
-
-        final shouldExit = await _showExitConfirmationDialog(context);
-        if (shouldExit == true && context.mounted) {
-          await OsPlatformIntegration.exitApp(context: context);
-        }
-      },
-      child: isTablet
-          ? Scaffold(
-              body: Row(
-                children: [
-                  LayoutBuilder(
-                    builder: (context, constraints) => SingleChildScrollView(
-                      physics: const ClampingScrollPhysics(),
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minHeight: constraints.maxHeight,
-                        ),
-                        child: IntrinsicHeight(
-                          child: NavigationRail(
-                            selectedIndex: _dockTabs.contains(_selectedIndex)
-                                ? _dockTabs.indexOf(_selectedIndex)
-                                : null,
-                            onDestinationSelected: isRebooting
-                                ? null
-                                : (i) => _onItemTapped(_dockTabs[i]),
-                            labelType: NavigationRailLabelType.all,
-                            useIndicator: true,
-                            indicatorColor: colorScheme.primaryContainer,
-                            selectedIconTheme: IconThemeData(
-                              color: colorScheme.onPrimaryContainer,
-                            ),
-                            unselectedIconTheme: IconThemeData(
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                            selectedLabelTextStyle: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: colorScheme.primary,
-                            ),
-                            unselectedLabelTextStyle: TextStyle(
-                              fontSize: 11,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                            backgroundColor: colorScheme.surfaceContainer,
-                            destinations: [
-                              NavigationRailDestination(
-                                icon: const Icon(
-                                  Icons.space_dashboard_outlined,
-                                ),
-                                selectedIcon: const Icon(
-                                  Icons.space_dashboard_rounded,
-                                ),
-                                label: Text(l10n?.navDashboard ?? 'Home'),
-                              ),
-                              NavigationRailDestination(
-                                icon: _countBadge(
-                                  appState,
-                                  Icons.devices_other_outlined,
-                                ),
-                                selectedIcon: _countBadge(
-                                  appState,
-                                  Icons.devices_other_rounded,
-                                ),
-                                label: Text(l10n?.navClients ?? 'Devices'),
-                              ),
-                              NavigationRailDestination(
-                                icon: const Icon(Icons.wifi_outlined),
-                                selectedIcon: const Icon(Icons.wifi),
-                                label: Text(l10n?.navWireless ?? 'Wi-Fi'),
-                              ),
-                              NavigationRailDestination(
-                                icon: _updateDot(
-                                  const Icon(Icons.grid_view_outlined),
-                                ),
-                                selectedIcon: _updateDot(
-                                  const Icon(Icons.grid_view_rounded),
-                                ),
-                                label: Text(l10n?.navMore ?? 'More'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const VerticalDivider(thickness: 1, width: 1),
-                  Expanded(child: contentWithBanner),
-                ],
-              ),
-            )
-          : Scaffold(
-              body: contentWithBanner,
-              bottomNavigationBar: _buildDock(appState, isRebooting, l10n),
-            ),
-    );
   }
 
-  Widget _countBadge(AppState app, IconData icon) {
-    final n = app.clients.where((c) => c.isConnected).length;
-    return Badge(
-      isLabelVisible: n > 0,
-      label: Text(n > 99 ? '99+' : '$n'),
-      child: Icon(icon),
-    );
-  }
-
-  Widget _updateDot(Widget icon) => ListenableBuilder(
-    listenable: Listenable.merge([
-      AppUpdateChecker.instance.available,
-      addonUpdates,
-    ]),
-    builder: (context, child) => Badge(
-      isLabelVisible:
-          AppUpdateChecker.instance.available.value != null ||
-          addonUpdatesFor(_appState?.selectedRouter?.id) > 0,
-      smallSize: 7,
-      backgroundColor: context.ks.ac,
-      child: child,
-    ),
-    child: icon,
-  );
-
-  static const _dockTabs = [0, 2, 3, 4];
-
-  Widget _buildDock(
-    AppState appState,
-    bool isRebooting,
-    AppLocalizations? l10n,
+  Widget _dock(
+    KeystoneColors ks,
+    List<String> labels,
+    int? online,
+    bool rebooting,
+    String? routerId,
   ) {
-    final ks = context.ks;
-    final items = [
-      (
-        0,
-        l10n?.navDashboard ?? 'Home',
-        Icons.home_outlined,
-        Icons.home_rounded,
-      ),
-      (
-        2,
-        l10n?.navClients ?? 'Devices',
-        Icons.devices_outlined,
-        Icons.devices_rounded,
-      ),
-      (3, l10n?.navWireless ?? 'Wi-Fi', Icons.wifi_rounded, Icons.wifi_rounded),
-      (
-        4,
-        l10n?.navMore ?? 'More',
-        Icons.grid_view_outlined,
-        Icons.grid_view_rounded,
-      ),
+    const icons = <(IconData, IconData)>[
+      (LucideIcons.house, LucideIcons.house),
+      (LucideIcons.monitorSmartphone, LucideIcons.monitorSmartphone),
+      (LucideIcons.wifi, LucideIcons.wifi),
+      (LucideIcons.layoutGrid, LucideIcons.layoutGrid),
     ];
-
+    final still = MediaQuery.disableAnimationsOf(context);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: ks.bg,
@@ -541,15 +434,25 @@ class _MainScreenState extends ConsumerState<MainScreen>
           padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
           child: Row(
             children: [
-              for (final (i, (index, label, icon, selectedIcon))
-                  in items.indexed)
-                _dockItem(
-                  index: index,
-                  position: i + 1,
-                  label: label,
-                  icon: icon,
-                  selectedIcon: selectedIcon,
-                  disabled: isRebooting && index != 4,
+              for (var i = 0; i < 4; i++)
+                Expanded(
+                  child: _DockItem(
+                    label: labels[i],
+                    position: i + 1,
+                    selected: _tabs[i] == _tab,
+                    enabled: !rebooting || i == 3,
+                    still: still,
+                    onTap: () => _select(_tabs[i]),
+                    icon: () {
+                      final glyph = Icon(
+                        _tabs[i] == _tab ? icons[i].$2 : icons[i].$1,
+                        size: 20,
+                      );
+                      if (i == 1) return _countBadge(online, glyph);
+                      if (i == 3) return _updateDot(glyph, routerId);
+                      return glyph;
+                    }(),
+                  ),
                 ),
             ],
           ),
@@ -557,242 +460,212 @@ class _MainScreenState extends ConsumerState<MainScreen>
       ),
     );
   }
+}
 
-  Widget _dockItem({
-    required int index,
-    required int position,
-    required String label,
-    required IconData icon,
-    required IconData selectedIcon,
-    required bool disabled,
-  }) {
+class _DockItem extends StatelessWidget {
+  const _DockItem({
+    required this.label,
+    required this.position,
+    required this.selected,
+    required this.enabled,
+    required this.still,
+    required this.onTap,
+    required this.icon,
+  });
+
+  final String label;
+  final int position;
+  final bool selected;
+  final bool enabled;
+  final bool still;
+  final VoidCallback onTap;
+  final Widget icon;
+
+  @override
+  Widget build(BuildContext context) {
     final ks = context.ks;
-    final selected = _selectedIndex == index;
-    final color = disabled
-        ? ks.mu.withValues(alpha: 0.5)
-        : (selected ? ks.tx : ks.mu);
-
-    return Expanded(
-      child: Semantics(
-        selected: selected,
-        button: true,
-        label: '$label, tab $position of 4',
-        excludeSemantics: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: disabled ? null : () => _onItemTapped(index),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedContainer(
-                  duration: MediaQuery.of(context).disableAnimations
-                      ? Duration.zero
-                      : const Duration(milliseconds: 220),
-                  curve: const Cubic(0.25, 1, 0.5, 1),
-                  width: 52,
-                  height: 28,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: selected ? ks.acSoft : Colors.transparent,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: index == 4
-                      ? _updateDot(
-                          Icon(
-                            selected ? selectedIcon : icon,
-                            color: color,
-                            size: 20,
-                          ),
-                        )
-                      : Icon(
-                          selected ? selectedIcon : icon,
-                          color: color,
-                          size: 20,
-                        ),
+    final colour = selected
+        ? ks.tx
+        : ks.mu.withValues(alpha: enabled ? 1 : 0.5);
+    return Semantics(
+      label: '$label, tab $position of 4',
+      selected: selected,
+      button: true,
+      excludeSemantics: true,
+      onTap: enabled ? onTap : null,
+      child: InkResponse(
+        onTap: enabled ? onTap : null,
+        containedInkWell: true,
+        highlightShape: BoxShape.rectangle,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedContainer(
+                duration: still
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: _ease,
+                width: 52,
+                height: 28,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: selected ? ks.acSoft : Colors.transparent,
+                  borderRadius: BorderRadius.circular(14),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: KeystoneType.caption(color).copyWith(
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  ),
+                child: IconTheme.merge(
+                  data: IconThemeData(color: colour, size: 20),
+                  child: icon,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: KeystoneType.caption(colour).copyWith(
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+}
 
-  void _checkAndShowReviewerNotice() {
-    if (!mounted) return;
-    final appState = ref.read(appStateProvider);
-    if (appState.reviewerModeEnabled &&
-        !appState.hasShownReviewerNotice &&
-        !appState.isDashboardLoading &&
-        appState.dashboardData != null) {
-      appState.markReviewerNoticeShown();
-      _showReviewerInfoDialog(context);
-    }
+class _Keep extends StatefulWidget {
+  const _Keep({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_Keep> createState() => _KeepState();
+}
+
+class _KeepState extends State<_Keep> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
+class _Banner extends ConsumerWidget {
+  const _Banner({required this.visible, required this.onRetry});
+
+  final bool visible;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final link = ref.watch(linkProvider);
+    final show = visible && link != LinkState.connected;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 300),
+      reverseDuration: const Duration(milliseconds: 250),
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, -0.4),
+            end: Offset.zero,
+          ).animate(animation),
+          child: child,
+        ),
+      ),
+      child: show
+          ? Center(
+              key: ValueKey<LinkState>(link),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: _pill(context, ref, link),
+              ),
+            )
+          : const SizedBox.shrink(key: ValueKey<String>('hidden')),
+    );
   }
 
-  void _showReviewerInfoDialog(BuildContext context) =>
-      ksSay(context, 'This is the demo. Leave it from More.');
-
-  Widget _buildConnectivityBanner(
-    BuildContext context,
-    RouterConnectionStatus status, {
-    bool isDynamic = false,
-  }) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final isReconnecting = status == RouterConnectionStatus.reconnecting;
-
-    final Color bgColor;
-    final Color borderColor;
-    final Color textColor;
-    final Color accentColor;
-
-    if (isReconnecting) {
-      if (isDynamic) {
-        bgColor = colorScheme.primaryContainer.withValues(
-          alpha: isDark ? 0.90 : 0.95,
-        );
-        borderColor = colorScheme.primary.withValues(alpha: 0.35);
-        textColor = colorScheme.onPrimaryContainer;
-        accentColor = colorScheme.primary;
-      } else {
-        bgColor = colorScheme.tertiaryContainer.withValues(
-          alpha: isDark ? 0.90 : 0.95,
-        );
-        borderColor = colorScheme.tertiary.withValues(alpha: 0.35);
-        textColor = colorScheme.onTertiaryContainer;
-        accentColor = colorScheme.tertiary;
-      }
+  Widget _pill(BuildContext context, WidgetRef ref, LinkState link) {
+    final scheme = Theme.of(context).colorScheme;
+    final dynamic = ref.watch(themePrefsProvider.select((t) => t.wallpaper));
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final reconnecting = link == LinkState.reconnecting;
+    final Color fill;
+    final Color ink;
+    if (reconnecting) {
+      fill = dynamic ? scheme.primaryContainer : scheme.tertiaryContainer;
+      ink = dynamic ? scheme.onPrimaryContainer : scheme.onTertiaryContainer;
+    } else if (dynamic && dark) {
+      fill = Color.alphaBlend(
+        scheme.error.withValues(alpha: 0.28),
+        scheme.surface,
+      );
+      ink = scheme.onSurface;
     } else {
-      bgColor = isDark && isDynamic
-          ? Color.alphaBlend(
-              colorScheme.error.withValues(alpha: 0.20),
-              colorScheme.surfaceContainerHigh,
-            ).withValues(alpha: 0.95)
-          : colorScheme.errorContainer.withValues(alpha: isDark ? 0.90 : 0.95);
-      borderColor = colorScheme.error.withValues(alpha: 0.35);
-      textColor = colorScheme.onErrorContainer;
-      accentColor = colorScheme.error;
+      fill = scheme.errorContainer;
+      ink = scheme.onErrorContainer;
     }
-
-    final label = isReconnecting
-        ? 'Reconnecting to router...'
-        : 'Router disconnected';
-
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(20.0),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 12.0, sigmaY: 12.0),
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 460),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14.0,
-                vertical: 7.0,
-              ),
-              decoration: BoxDecoration(
-                color: bgColor,
-                borderRadius: BorderRadius.circular(20.0),
-                border: Border.all(color: borderColor, width: 1.0),
-                boxShadow: [
-                  BoxShadow(
-                    color: colorScheme.shadow.withValues(alpha: 0.10),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: fill.withValues(alpha: 0.92),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: ink.withValues(alpha: 0.18)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.12),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    isReconnecting
-                        ? Icons.sync_rounded
-                        : Icons.wifi_off_rounded,
-                    size: 16,
-                    color: accentColor,
+                    reconnecting ? LucideIcons.refreshCw : LucideIcons.wifiOff,
+                    size: 18,
+                    color: ink,
                   ),
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
-                      label,
+                      reconnecting
+                          ? 'Reconnecting to the router…'
+                          : 'Router disconnected',
                       style: TextStyle(
-                        color: textColor,
+                        color: ink,
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
-                        letterSpacing: 0.1,
                       ),
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  if (!isReconnecting) ...[
-                    const SizedBox(width: 10),
-                    Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: () {
-                          if (ActionRateLimiter.isRateLimited(
-                            'retry_connection',
-                            cooldown: const Duration(seconds: 1),
-                          )) {
-                            return;
-                          }
-                          ref
-                              .read(appStateProvider)
-                              .fetchDashboardData(force: true);
-                        },
-                        borderRadius: BorderRadius.circular(16),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9.0,
-                            vertical: 3.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: colorScheme.surface.withValues(
-                              alpha: isDark ? 0.35 : 0.85,
-                            ),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: colorScheme.outline.withValues(
-                                alpha: 0.30,
-                              ),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.refresh_rounded,
-                                size: 13,
-                                color: textColor,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Retry',
-                                style: TextStyle(
-                                  color: textColor,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
+                  if (!reconnecting) ...[
+                    const SizedBox(width: 8),
+                    ActionChip(
+                      avatar: Icon(LucideIcons.refreshCw, size: 16, color: ink),
+                      label: Text(
+                        'Try again',
+                        style: TextStyle(
+                          color: ink,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
+                      onPressed: onRetry,
                     ),
                   ],
                 ],
@@ -802,24 +675,5 @@ class _MainScreenState extends ConsumerState<MainScreen>
         ),
       ),
     );
-  }
-}
-
-class _KeepTab extends StatefulWidget {
-  const _KeepTab({required this.child});
-  final Widget child;
-
-  @override
-  State<_KeepTab> createState() => _KeepTabState();
-}
-
-class _KeepTabState extends State<_KeepTab> with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return widget.child;
   }
 }

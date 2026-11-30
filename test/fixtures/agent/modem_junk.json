@@ -1,0 +1,61 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "source": "quantum",
+    "id": 5,
+    "name": null,
+    "firmware": "1.2.3",
+    "imei": 123456789012345,
+    "summary": {
+      "operator": "Test Mobile",
+      "mcc": null,
+      "mnc": {},
+      "roaming": 0,
+      "mode": "5g_sa",
+      "signal_pct": "78.5",
+      "rsrp": "n/a",
+      "rsrq": null,
+      "sinr": 18.25,
+      "rssi": true,
+      "bands": ["n78", 5, null],
+      "connected": 1,
+      "conn_time": "7200",
+      "ipv4": 10,
+      "apn": [],
+      "temp": "42.5"
+    },
+    "cells": [
+      {
+        "role": "quantum",
+        "rat": "lte",
+        "band": "n78",
+        "earfcn": "123456",
+        "pci": null,
+        "bandwidth_mhz": "100.0",
+        "rsrp": -67.5,
+        "rsrq": -9.5,
+        "sinr": null,
+        "rssi": -71.5
+      },
+      1,
+      "x",
+      null
+    ],
+    "sim": { "slot": "0", "iccid": null, "state": 5 },
+    "locks": {
+      "bands": "n78",
+      "cells": [{ "earfcn": "1", "pci": "2" }, 1, null]
+    },
+    "raw": {
+      "temperature": "42",
+      "signal": -67.5,
+      "roaming": false,
+      "vendor": "Test Vendor",
+      "dropped": { "a": 1 },
+      "list": [1, 2]
+    }
+  }
+}

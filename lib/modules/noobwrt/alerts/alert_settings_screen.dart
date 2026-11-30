@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
 import '../noob_rpc.dart';
 import 'alert_models.dart';
 import 'alerts_client.dart';
 import 'alerts_screen.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 const _kinds = [
   (AlertType.internet, 'Internet down', 'When it drops and comes back'),
@@ -178,6 +179,7 @@ class _AlertSettingsScreenState extends State<AlertSettingsScreen> {
         if (_error != null) KsBanner(_error!, bad: true),
         const KsSection('This phone'),
         KsSwitchRow(
+          leading: const Icon(LucideIcons.bell),
           title: 'Notify this phone',
           subtitle: 'Checks while this phone is on the router\'s Wi-Fi',
           value: _notify,
@@ -234,6 +236,7 @@ class _AlertSettingsScreenState extends State<AlertSettingsScreen> {
         ),
         const KsSection('Key'),
         KsRow(
+          leading: const Icon(LucideIcons.keyRound),
           title: 'Reset alerts key',
           subtitle: 'Stops alerts on every other phone',
           danger: true,

@@ -137,6 +137,7 @@ keystone_routers_*.json
 
 # Private Keys & Certificates
 *.pem
+!test/fixtures/tls/*.pem
 *.key
 *.crt
 *.der

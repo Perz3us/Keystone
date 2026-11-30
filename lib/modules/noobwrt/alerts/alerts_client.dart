@@ -3,7 +3,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
 import '../datacap/data_plan_client.dart';
 import '../history/helper_history.dart';
@@ -50,11 +50,12 @@ class AlertsPage {
 }
 
 class AlertsClient {
-  AlertsClient(this._call);
-  AlertsClient.of(AppState app)
-    : this((m, p) => noobCall(app, 'keystone.alerts', m, p));
+  AlertsClient(this._call, {NoobRunner? write}) : _write = write ?? directRun;
+  AlertsClient.of(Ubus bus, {NoobRunner? write})
+    : this((m, p) => noobCall(bus, 'keystone.alerts', m, p), write: write);
 
   final HelperCall _call;
+  final NoobRunner _write;
 
   Future<AlertsInfo?> info() async {
     final Map<String, dynamic> r;
@@ -77,22 +78,22 @@ class AlertsClient {
   Future<AlertsPage> events(int since) async =>
       AlertsPage.from(await _call('events', {'since': since}), since);
 
-  Future<void> save(AlertSettings s) async {
+  Future<void> save(AlertSettings s) => _write(() async {
     final r = await _call('set', s.toRouter());
     if (r['error'] != null) throw NoobRpcError('${r['error']}');
-  }
+  });
 
-  Future<void> clear() => _call('clear', {});
+  Future<void> clear() => _write(() => _call('clear', {}));
 
   Future<String> pair() async {
-    final k = (await _call('pair', {}))['key'];
+    final k = (await _write(() => _call('pair', {})))['key'];
     if (k is! String || !RegExp(r'^[0-9a-f]{32}$').hasMatch(k)) {
       throw const NoobRpcError("The router didn't give a key");
     }
     return k;
   }
 
-  Future<void> resetKey() => _call('reset_key', {});
+  Future<void> resetKey() => _write(() => _call('reset_key', {}));
 }
 
 const _keep = 1000;

@@ -1,196 +1,102 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import 'package:keystone/core/reviewer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/modules/firewall_security/screens/firewall_security_screen.dart'
-    show zoneName;
-import 'package:yet_another_luci_app/l10n/app_localizations.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/models/client.dart';
-import 'package:yet_another_luci_app/modules/firewall_security/models/firewall_info.dart';
-import 'package:yet_another_luci_app/modules/firewall_security/utils/firewall_validator.dart';
-import 'package:yet_another_luci_app/utils/self_device_guard.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/firewall_security/firewall_checks.dart';
+import 'package:keystone/modules/firewall_security/firewall_config.dart';
+import 'package:keystone/modules/firewall_security/firewall_writer.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-class AdvancedPortForwardDialog extends ConsumerStatefulWidget {
-  final FirewallPortForwarding? initialPortForward;
-  final FirewallOverview overview;
+const _protoOptions = [
+  ('tcp', 'TCP'),
+  ('udp', 'UDP'),
+  ('tcp udp', 'TCP and UDP'),
+  ('any', 'Any'),
+];
 
-  const AdvancedPortForwardDialog({
-    super.key,
-    this.initialPortForward,
-    required this.overview,
-  });
+String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+class PortForwardEditor extends ConsumerStatefulWidget {
+  const PortForwardEditor({super.key, required this.config, this.editing});
+
+  final FirewallConfig config;
+  final PortForward? editing;
 
   static Future<bool?> show(
-    BuildContext context, {
-    FirewallPortForwarding? initialPortForward,
-    required FirewallOverview overview,
-  }) {
-    return ksFormRoute<bool>(
-      context,
-      AdvancedPortForwardDialog(
-        initialPortForward: initialPortForward,
-        overview: overview,
-      ),
-    );
-  }
+    BuildContext context,
+    FirewallConfig config, {
+    PortForward? editing,
+  }) => ksFormRoute<bool>(
+    context,
+    PortForwardEditor(config: config, editing: editing),
+  );
 
   @override
-  ConsumerState<AdvancedPortForwardDialog> createState() =>
-      _AdvancedPortForwardDialogState();
+  ConsumerState<PortForwardEditor> createState() => _PortForwardEditorState();
 }
 
-class _AdvancedPortForwardDialogState
-    extends ConsumerState<AdvancedPortForwardDialog> {
-  final _formKey = GlobalKey<FormState>();
+class _PortForwardEditorState extends ConsumerState<PortForwardEditor>
+    with FirewallFormState<PortForwardEditor> {
+  final _form = GlobalKey<FormState>();
+  late final PortForward? _old = widget.editing;
+  late final _name = TextEditingController(text: _old?.name ?? '');
+  late final _port = TextEditingController(text: _old?.srcPort ?? '');
+  late final _from = TextEditingController(text: _old?.srcIp ?? '');
+  late final _ip = TextEditingController(text: _old?.destIp ?? '');
+  late final _devicePort = TextEditingController(
+    text: _old == null || _old.destPort == _old.srcPort ? '' : _old.destPort,
+  );
+  late String _src;
+  late String _dest;
+  late String _proto = _old == null ? 'tcp' : protoChoice(_old.proto);
+  late String _family = _old?.family ?? 'any';
+  late bool _reflect = _old?.reflection ?? true;
+  late bool _enabled = _old?.enabled ?? true;
 
-  late final TextEditingController _nameController;
-  late final TextEditingController _srcPortController;
-  late final TextEditingController _destIpController;
-  late final TextEditingController _destPortController;
-  late final TextEditingController _srcIpController;
+  List<String> get _zones {
+    final names = [for (final z in widget.config.zones) z.name];
+    return names.isEmpty ? const ['wan', 'lan'] : names;
+  }
 
-  late String _srcZone;
-  late String _destZone;
-  late String _proto;
-  late String _family;
-  late bool _enabled;
-  late bool _reflection;
-
-  bool _isSubmitting = false;
-  String? _validationError;
-
-  bool get _isEditing => widget.initialPortForward != null;
+  String _pick(String? wanted, List<String> fallbacks) {
+    final names = _zones;
+    for (final w in [wanted, ...fallbacks]) {
+      if (w != null && names.contains(w)) return w;
+    }
+    return names.first;
+  }
 
   @override
   void initState() {
     super.initState();
-    final init = widget.initialPortForward;
-    _nameController = TextEditingController(text: init?.name ?? '');
-    _srcPortController = TextEditingController(text: init?.srcPort ?? '');
-    _destIpController = TextEditingController(text: init?.destIp ?? '');
-    _destPortController = TextEditingController(text: init?.destPort ?? '');
-    _srcIpController = TextEditingController(text: init?.srcIp ?? '');
-
-    final availableZones = widget.overview.zones.map((z) => z.name).toList();
-    if (init != null && availableZones.contains(init.srcZone)) {
-      _srcZone = init.srcZone;
-    } else if (availableZones.contains('wan')) {
-      _srcZone = 'wan';
-    } else {
-      _srcZone = availableZones.isNotEmpty ? availableZones.first : 'wan';
-    }
-
-    final lanCandidate = widget.overview.primaryLanZoneName ?? 'lan';
-    if (init != null && availableZones.contains(init.destZone)) {
-      _destZone = init.destZone;
-    } else if (availableZones.contains(lanCandidate)) {
-      _destZone = lanCandidate;
-    } else if (availableZones.contains('lan')) {
-      _destZone = 'lan';
-    } else {
-      _destZone = availableZones.isNotEmpty ? availableZones.first : 'lan';
-    }
-
-    _proto = init?.proto.toLowerCase() ?? 'tcp';
-    if (_proto == 'tcpudp') _proto = 'tcp udp';
-
-    _family = init?.family.toLowerCase() ?? 'any';
-    _enabled = init?.enabled ?? true;
-    _reflection = init?.reflection ?? true;
+    final old = _old;
+    _src = old == null ? _pick(null, ['wan']) : _pick(old.src, ['wan']);
+    _dest = old == null
+        ? _pick(widget.config.primaryLanZone, ['lan'])
+        : _pick(old.dest, [?widget.config.primaryLanZone, 'lan']);
   }
 
   @override
   void dispose() {
-    _nameController.dispose();
-    _srcPortController.dispose();
-    _destIpController.dispose();
-    _destPortController.dispose();
-    _srcIpController.dispose();
+    _name.dispose();
+    _port.dispose();
+    _from.dispose();
+    _ip.dispose();
+    _devicePort.dispose();
     super.dispose();
   }
 
-  bool _isValidPortSpec(String? portSpec) {
-    if (portSpec == null || portSpec.trim().isEmpty) return false;
-    final clean = portSpec.trim().toLowerCase();
-    if (clean == 'any' || clean == 'all' || clean == '*') return true;
-    final parts = clean.split(',');
-    for (final part in parts) {
-      final token = part.trim();
-      if (token.isEmpty) return false;
-      if (token.contains('-')) {
-        final bounds = token.split('-');
-        if (bounds.length != 2) return false;
-        final s = int.tryParse(bounds[0].trim());
-        final e = int.tryParse(bounds[1].trim());
-        if (s == null || e == null || s < 1 || e > 65535 || s > e) return false;
-      } else if (token.contains(':')) {
-        final bounds = token.split(':');
-        if (bounds.length != 2) return false;
-        final s = int.tryParse(bounds[0].trim());
-        final e = int.tryParse(bounds[1].trim());
-        if (s == null || e == null || s < 1 || e > 65535 || s > e) return false;
-      } else {
-        final p = int.tryParse(token);
-        if (p == null || p < 1 || p > 65535) return false;
-      }
-    }
-    return true;
-  }
-
-  NatReflectionCapabilityResult _evaluateReflection() {
-    final appState = ref.read(appStateProvider);
-    final rawDump = appState.dashboardData?['interfaceDump'];
-    final rawDevices = appState.dashboardData?['networkDevices'];
-    FirewallTopologyFacts? topologyFacts;
-    if (rawDump is Map<String, dynamic>) {
-      topologyFacts = FirewallTopologyFacts.fromNetworkDump(
-        rawDump,
-        networkDevices: rawDevices is Map<String, dynamic> ? rawDevices : null,
-      );
-    }
-
-    final rawUci = widget.initialPortForward?.rawUciValues;
-    final rawRz = rawUci?['reflection_zone'];
-    final List<String> rzList = [];
-    if (rawRz is List) {
-      rzList.addAll(rawRz.map((e) => e.toString()));
-    } else if (rawRz is String && rawRz.trim().isNotEmpty) {
-      rzList.addAll(rawRz.trim().split(RegExp(r'\s+')));
-    }
-
-    final redirectCtx = NatReflectionRedirectContext(
-      srcZone: _srcZone,
-      destZone: _destZone,
-      destIp: _destIpController.text.trim(),
-      family: _family,
-      existingReflection: widget.initialPortForward?.rawUciValues['reflection']
-          ?.toString(),
-      existingReflectionSrc: rawUci?['reflection_src']?.toString(),
-      existingReflectionZones: rzList,
-    );
-
-    return FirewallValidator.evaluateNatReflectionCapability(
-      overview: widget.overview,
-      capabilities: appState.capabilities,
-      redirectContext: redirectCtx,
-      topologyFacts: topologyFacts,
-    );
-  }
-
-  void _pickClientIp(List<Client> clients) async {
-    final validClients = clients
-        .where((c) => c.ipAddress.trim().isNotEmpty && c.ipAddress != 'N/A')
-        .toList();
-    if (validClients.isEmpty) return;
-
-    final selected = await ksSheet<Client>(context, (c) {
-      final ks = c.ks;
-      return Column(
+  Future<void> _pickDevice(List<DeviceChoice> devices) async {
+    final ks = context.ks;
+    final ip = await ksSheet<String>(
+      context,
+      (c) => Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Pick a device', style: KeystoneType.sheetTitle(ks.tx)),
           const SizedBox(height: 8),
@@ -198,276 +104,236 @@ class _AdvancedPortForwardDialogState
             child: ListView(
               shrinkWrap: true,
               children: [
-                for (final cl in validClients)
+                for (final d in devices)
                   KsRow(
-                    title: cl.displayName,
-                    subtitle: cl.ipAddress,
+                    title: d.label,
+                    subtitle: d.ip,
                     chevron: false,
-                    onTap: () => Navigator.pop(c, cl),
+                    onTap: () => Navigator.pop(c, d.ip),
                   ),
               ],
             ),
           ),
         ],
-      );
-    });
-
-    if (selected != null) {
-      setState(() {
-        _destIpController.text = selected.ipAddress;
-      });
-    }
+      ),
+    );
+    if (ip != null) setState(() => _ip.text = ip);
   }
 
-  Future<void> _handleSubmit() async {
-    final loc = AppLocalizations.of(context);
-    setState(() => _validationError = null);
-
-    if (!_formKey.currentState!.validate()) {
-      return;
+  Future<void> _submit(String? reason) async {
+    if (!(_form.currentState?.validate() ?? false)) return;
+    final t = firewallText(context);
+    if (!canEdit) {
+      return refuse(
+        t?.readOnly ??
+            'This router account can only view settings, not change them.',
+      );
     }
-
-    final appState = ref.read(appStateProvider);
-    final canModify = appState.capabilities?.canModifyFirewall ?? true;
-    if (!canModify) {
-      setState(() {
-        _validationError =
-            loc?.firewallReadOnlyNotice ??
-            'Read-only access: Changes cannot be applied on this router account.';
-      });
-      return;
-    }
-
-    final name = _nameController.text.trim();
-    final srcPort = _srcPortController.text.trim();
-    final destIp = _destIpController.text.trim();
-    final destPort = _destPortController.text.trim().isNotEmpty
-        ? _destPortController.text.trim()
-        : srcPort;
-    final srcIp = _srcIpController.text.trim();
-
-    final reflectionEval = _evaluateReflection();
-    final effectiveReflection =
-        reflectionEval.status == NatReflectionStatus.supported
-        ? _reflection
-        : false;
-
-    final preservedRawValues = Map<String, dynamic>.from(
-      widget.initialPortForward?.rawUciValues ?? const {},
-    );
-
-    final candidate = FirewallPortForwarding(
-      sectionKey: widget.initialPortForward?.sectionKey ?? '',
-      name: name,
-      srcZone: _srcZone,
-      srcPort: srcPort,
-      destZone: _destZone,
-      destIp: destIp,
-      destPort: destPort,
+    final port = _port.text.trim();
+    final ip = _ip.text.trim();
+    final landing = _devicePort.text.trim().isEmpty
+        ? port
+        : _devicePort.text.trim();
+    final source = _from.text.trim();
+    final candidate = PortForward(
+      section: _old?.section ?? '',
+      name: _name.text.trim(),
+      src: _src,
+      srcPort: port,
+      dest: _dest,
+      destIp: ip,
+      destPort: landing,
       proto: _proto,
-      srcIp: srcIp.isNotEmpty ? srcIp : null,
-      reflection: effectiveReflection,
-      enabled: _enabled,
+      srcIp: source,
       family: _family,
-      target: 'DNAT',
-      rawUciValues: preservedRawValues,
     );
-
-    final conflict = FirewallValidator.checkPortForwardConflict(
-      candidate,
-      widget.overview.portForwards,
-    );
-    if (conflict.hasConflict) {
-      setState(() {
-        _validationError = loc?.firewallConflictPortInUse ?? conflict.reason;
-      });
-      return;
+    final clash = conflictingForward(candidate, widget.config.forwards);
+    if (clash != null) {
+      return refuse(t?.portTaken ?? conflictReason(candidate, clash));
     }
-
-    final customMgmtPorts = SelfDeviceGuard.getDiscoveredManagementPorts(
-      appState.selectedRouter?.id ?? appState.selectedRouter?.ipAddress,
-    );
-    final safety = FirewallValidator.checkManagementPortSafety(
-      candidate,
-      routerLanIp: appState.selectedRouter?.ipAddress,
-      customManagementPorts: customMgmtPorts,
-    );
-    if (safety.isUnsafe) {
-      setState(() {
-        _validationError =
-            loc?.firewallConflictManagementPort ??
-            'This port is reserved for router administration. Exposing it externally is not permitted.';
-      });
-      return;
+    if (exposesManagement(
+      devicePorts: landing,
+      destIp: ip,
+      managementPorts: await writer.managementPorts(),
+      routerHost: writer.routerHost,
+    )) {
+      return refuse(
+        t?.portAdmin ??
+            "The router uses this port for its own settings page, so it can't be opened to the internet.",
+      );
     }
-
-    setState(() => _isSubmitting = true);
-    try {
-      final bool success;
-      if (_isEditing) {
-        success = await appState.updateFirewallPortForward(
-          candidate,
-          context: mounted ? context : null,
-        );
-      } else {
-        success = await appState.addFirewallPortForward(
-          candidate,
-          context: mounted ? context : null,
-        );
-      }
-
-      if (!mounted) return;
-
-      if (success) {
-        ksSay(
-          context,
-          _isEditing
-              ? 'Port forward "$name" updated.'
-              : 'Port forward "$name" created.',
-        );
-        Navigator.of(context).pop(true);
-      } else {
-        setState(() {
-          _isSubmitting = false;
-          _validationError = 'Failed to save port forwarding configuration.';
-        });
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isSubmitting = false;
-        _validationError = 'Error: $e';
-      });
-    }
+    final reflect = reason == null && _reflect;
+    final values = <String, Object?>{
+      'name': candidate.name,
+      'src': _src,
+      'dest': _dest,
+      'proto': _proto == 'any' ? 'all' : _proto,
+      'target': 'DNAT',
+      'enabled': _enabled ? '1' : '0',
+      'src_dport': port,
+      'dest_port': landing,
+      'dest_ip': ip,
+      'src_ip': ?(source.isEmpty ? null : source),
+      'reflection': ?(reflect ? null : '0'),
+      'family': ?(_family == 'any' ? null : _family),
+    };
+    final old = _old;
+    final dropped = <String>[
+      if (source.isEmpty) 'src_ip',
+      if (reflect) 'reflection',
+      if (_family == 'any') 'family',
+    ];
+    final name = candidate.name;
+    await save(
+      () => old == null
+          ? writer.addForward(values)
+          : writer.saveForward(old.section, values, [
+              for (final key in dropped)
+                if (old.options.containsKey(key)) key,
+            ]),
+      done: old == null
+          ? 'Port forward "$name" created.'
+          : 'Port forward "$name" updated.',
+      failed: "Couldn't save the port forward.",
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    final appState = ref.watch(appStateProvider);
-    final supportsIpv6 =
-        appState.capabilities?.supportsIpv6InternetFirewall ?? false;
-    final zones = widget.overview.zones.map((z) => z.name).toList();
-    if (!zones.contains(_srcZone) && zones.isNotEmpty) _srcZone = zones.first;
-    if (!zones.contains(_destZone) && zones.isNotEmpty) {
-      _destZone = zones.first;
-    }
-    final reflection = _evaluateReflection();
-    final canReflect = reflection.status == NatReflectionStatus.supported;
-    String cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
-    final zoneOptions = [for (final z in zones) (z, cap(zoneName(z)))];
-
+    final devices = watchDevices();
+    final id = ref.watch(activeRouterIdProvider);
+    final network = ref.watch(networkProvider(id)).valueOrNull?.data;
+    final supportsV6 = ref.watch(reviewerProvider);
+    final reason = reflectionReason(
+      config: widget.config,
+      editable: canEdit,
+      family: _family,
+      src: _src,
+      dest: _dest,
+      destIp: _ip.text,
+      subnets: zoneSubnets(widget.config, _dest, network),
+    );
+    List<(String, String)> zoneOptions(String current) => [
+      for (final z in {..._zones, current}) (z, _cap(zoneName(z))),
+    ];
     return KsFormPage(
-      title: _isEditing ? 'Change the open port' : 'Open a port by hand',
+      title: _old == null ? 'Open a port by hand' : 'Change the open port',
       subtitle: 'Every detail of one port forward',
-      action: _isEditing ? 'Save' : 'Add',
-      busy: _isSubmitting,
-      formKey: _formKey,
-      onAction: _handleSubmit,
+      action: _old == null ? 'Add' : 'Save',
+      busy: busy,
+      formKey: _form,
+      onAction: () => _submit(reason),
       children: [
         KsField(
           label: 'Name',
-          controller: _nameController,
-          hint: 'For example Camera',
+          controller: _name,
           validator: (v) => (v ?? '').trim().isEmpty ? 'Give it a name.' : null,
         ),
         const KsSection('From'),
         KsChoice<String>(
           label: 'Comes in from',
-          value: _srcZone,
-          options: zoneOptions,
-          onChanged: (v) => setState(() => _srcZone = v),
+          value: _src,
+          options: zoneOptions(_src),
+          onChanged: (v) => setState(() => _src = v),
         ),
         KsField(
           label: 'Outside port',
-          controller: _srcPortController,
+          controller: _port,
           hint: '80, or 80,443, or 8000-8010',
-          keyboardType: TextInputType.text,
           validator: (v) {
-            if ((v ?? '').trim().isEmpty) return 'Enter a port.';
-            return _isValidPortSpec(v) ? null : 'Use ports from 1 to 65535.';
+            final text = (v ?? '').trim();
+            if (text.isEmpty) return 'Enter a port.';
+            return validPorts(text) ? null : 'Use ports from 1 to 65535.';
           },
         ),
         KsField(
           label: 'Only from this address (optional)',
-          controller: _srcIpController,
+          controller: _from,
           hint: '203.0.113.50 or 203.0.113.0/24',
           help: 'Empty lets in anyone on the internet',
           validator: (v) {
-            final t = (v ?? '').trim();
-            if (t.isEmpty || FirewallValidator.isValidIpOrCidr(t)) return null;
-            return 'Use an address like 203.0.113.50.';
+            final text = (v ?? '').trim();
+            return text.isEmpty || isIpOrCidr(text)
+                ? null
+                : 'Use an address like 203.0.113.50.';
           },
         ),
         const KsSection('To'),
         KsChoice<String>(
           label: 'Goes to',
-          value: _destZone,
-          options: zoneOptions,
-          onChanged: (v) => setState(() => _destZone = v),
+          value: _dest,
+          options: zoneOptions(_dest),
+          onChanged: (v) => setState(() => _dest = v),
         ),
         KsField(
           label: 'Device address',
-          controller: _destIpController,
+          controller: _ip,
           hint: '192.168.1.100',
           onChanged: (_) => setState(() {}),
-          suffix: appState.clients.isEmpty
+          suffix: devices.isEmpty
               ? null
               : IconButton(
                   tooltip: 'Pick a device',
-                  icon: Icon(Icons.devices_rounded, color: ks.mu),
-                  onPressed: () => _pickClientIp(appState.clients),
+                  icon: Icon(LucideIcons.monitorSmartphone, color: ks.mu),
+                  onPressed: () => _pickDevice(devices),
                 ),
           validator: (v) {
-            final t = (v ?? '').trim();
-            if (t.isEmpty) return 'Enter the device address.';
-            final v4 = FirewallValidator.isValidIpv4(t);
-            final v6 = Ipv6AddressUtil.tryParse(t) != null;
-            if (!v4 && !v6) return 'Use an address like 192.168.1.100.';
-            if (_family == 'ipv4' && !v4) return 'This needs an IPv4 address.';
-            if (_family == 'ipv6' && !v6) return 'This needs an IPv6 address.';
+            final text = (v ?? '').trim();
+            if (text.isEmpty) return 'Enter the device address.';
+            if (!isIpv4(text) && !isIpv6(text)) {
+              return 'Use an address like 192.168.1.100.';
+            }
+            if (_family == 'ipv4' && !isIpv4(text)) {
+              return 'This needs an IPv4 address.';
+            }
+            if (_family == 'ipv6' && !isIpv6(text)) {
+              return 'This needs an IPv6 address.';
+            }
             return null;
           },
         ),
         KsField(
           label: 'Device port (optional)',
-          controller: _destPortController,
+          controller: _devicePort,
           hint: 'Same as outside',
           validator: (v) {
-            if ((v ?? '').trim().isEmpty) return null;
-            return _isValidPortSpec(v) ? null : 'Use ports from 1 to 65535.';
+            final text = (v ?? '').trim();
+            return text.isEmpty || validPorts(text)
+                ? null
+                : 'Use ports from 1 to 65535.';
           },
         ),
         const KsSection('Details'),
         KsChoice<String>(
           label: 'Kind of traffic',
           value: _proto,
-          options: const [
-            ('tcp', 'TCP'),
-            ('udp', 'UDP'),
-            ('tcp udp', 'TCP and UDP'),
-            ('any', 'Any'),
-          ],
+          options: _protoOptions,
           onChanged: (v) => setState(() => _proto = v),
         ),
         KsChoice<String>(
           label: 'Address type',
           value: _family,
-          help: supportsIpv6 ? null : "This router's firewall can't do IPv6",
+          help: supportsV6 || _family == 'ipv6'
+              ? null
+              : "This router's firewall can't do IPv6",
           options: [
             ('any', 'IPv4 and IPv6'),
             ('ipv4', 'IPv4 only'),
-            if (supportsIpv6 || _family == 'ipv6') ('ipv6', 'IPv6 only'),
+            if (supportsV6 || _family == 'ipv6') ('ipv6', 'IPv6 only'),
           ],
           onChanged: (v) => setState(() => _family = v),
         ),
         KsSwitchRow(
           title: 'Reach it from home by the outside address',
-          subtitle: canReflect
-              ? 'Devices at home can use the same address as outsiders'
-              : reflection.userFacingReason,
-          value: canReflect && _reflection,
-          onChanged: canReflect ? (v) => setState(() => _reflection = v) : null,
+          subtitle:
+              reason ??
+              'Devices at home can use the same address as '
+                  'outsiders',
+          value: reason == null && _reflect,
+          onChanged: reason == null
+              ? (v) => setState(() => _reflect = v)
+              : null,
         ),
         KsSwitchRow(
           title: 'On',
@@ -475,7 +341,7 @@ class _AdvancedPortForwardDialogState
           value: _enabled,
           onChanged: (v) => setState(() => _enabled = v),
         ),
-        if (_validationError != null) KsBanner(_validationError!, bad: true),
+        if (banner != null) KsBanner(banner!, bad: true),
       ],
     );
   }

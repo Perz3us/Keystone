@@ -5,12 +5,15 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/core/poll/poll_notifier.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/core/source/source.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-import '../../core/luci_module.dart';
+import '../noob_polls.dart';
 import '../noob_rpc.dart';
 import '../noob_widgets.dart';
 import 'cell_guard.dart';
@@ -21,46 +24,17 @@ import '../modem/modem_pages.dart';
 import '../modem/modem_settings.dart';
 import 'lock_controls.dart';
 import 'preferred_towers.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-class CellularModule extends LuciModule {
-  @override
-  String get id => 'noobwrt_cellular';
+const _screen = 'module:noobwrt_cellular';
 
-  @override
-  Set<String> get requiredConfigs => const {'qmodem'};
-
-  @override
-  String get name => 'Mobile network';
-
-  @override
-  String get description => '4G and 5G signal, carriers, band and cell lock';
-
-  @override
-  IconData get icon => Icons.signal_cellular_alt_outlined;
-
-  @override
-  IconData get selectedIcon => Icons.signal_cellular_alt;
-
-  @override
-  LuciModuleCategory get category => LuciModuleCategory.network;
-
-  @override
-  int get priority => 11;
-
-  @override
-  Widget buildScreen(BuildContext context, {Map<String, dynamic>? params}) =>
-      const CellularScreen();
-}
-
-// Older QModem has no ubus object, only a LuCI page that runs this script.
-// The page rejects ubus login sessions with 403, so run the script directly.
 Future<Map<String, dynamic>> qmodemViaScript(
-  AppState app,
+  Ubus bus,
   String cfg,
   String action, [
   Object? params,
 ]) async {
-  final r = await noobCall(app, 'file', 'exec', {
+  final r = await noobCall(bus, 'file', 'exec', {
     'command': '/bin/sh',
     'params': [
       '/usr/share/qmodem/modem_ctrl.sh',
@@ -77,8 +51,8 @@ Future<Map<String, dynamic>> qmodemViaScript(
 }
 
 class QmodemSession {
-  QmodemSession(this.app);
-  final AppState app;
+  QmodemSession(this.bus);
+  final Ubus bus;
   String? modem;
   bool _viaScript = false;
 
@@ -86,11 +60,11 @@ class QmodemSession {
     String method, [
     Map<String, dynamic> extra = const {},
   ]) => _viaScript
-      ? qmodemViaScript(app, modem!, method, extra['params'])
-      : noobCall(app, 'qmodem', method, {'config_section': modem, ...extra});
+      ? qmodemViaScript(bus, modem!, method, extra['params'])
+      : noobCall(bus, 'qmodem', method, {'config_section': modem, ...extra});
 
   Future<void> _open() async {
-    final sections = await noobUciSections(app, 'qmodem');
+    final sections = await noobUciSections(bus, 'qmodem');
     modem = sections
         .where((s) => s['.type'] == 'modem-device')
         .firstOrNull?['.name']
@@ -111,14 +85,13 @@ class QmodemSession {
     }
   }
 
-  Future<(List<CellEntry>, String?, List<Carrier>)> read() async {
+  Future<QmodemReading> read() async {
     if (modem == null) await _open();
     final r = await Future.wait([
       call('cell_info'),
       call('get_current_band').catchError((_) => <String, dynamic>{}),
     ]);
-    final (mode, carriers) = Carrier.parse(r[1]);
-    return (CellEntry.parse(r[0]), mode, carriers);
+    return QmodemReading({'cell': r[0], 'band': r[1]});
   }
 }
 
@@ -139,67 +112,63 @@ class CellularScreen extends ConsumerStatefulWidget {
 }
 
 class _CellularScreenState extends ConsumerState<CellularScreen> {
-  Timer? _timer;
-  bool _polling = false;
   List<CellEntry> _info = const [];
   String? _mode;
   List<Carrier> _carriers = const [];
   bool _loading = true;
   final _live = ValueNotifier<int>(0);
   String? _error;
+  late final PollArg<Object?> _arg = (ref.read(activeRouterIdProvider), null);
+  late final _poll = ref.read(qmodemProvider(_arg).notifier);
+  late final _controls = QmodemControls(_q, write: _queued);
 
   @override
   void initState() {
     super.initState();
-    _load();
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _load());
+    ref.listenManual(qmodemProvider(_arg), _onReply);
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
     _live.dispose();
     super.dispose();
   }
 
-  late final _session = QmodemSession(ref.read(appStateProvider));
-  late final _controls = QmodemControls(_q);
+  Future<T> _queued<T>(Future<T> Function() job) =>
+      ref.read(writeQueueProvider).run(job);
 
-  String? get _modem => _session.modem;
+  String? get _modem => _poll.session?.modem;
 
   Future<Map<String, dynamic>> _q(
     String method, [
     Map<String, dynamic> extra = const {},
-  ]) => _session.call(method, extra);
+  ]) => _poll.session!.call(method, extra);
 
-  Future<void> _load() async {
-    // Calls queue on the modem's one AT port, so never stack polls.
-    if (_polling) return;
-    _polling = true;
-    try {
-      final (info, mode, carriers) = await _session.read();
-      if (!mounted) return;
-      setState(() {
-        _info = info;
-        _mode = mode;
-        _carriers = carriers;
-        _error = null;
-        _loading = false;
-      });
-      _live.value++;
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _loading = false;
-      });
-    } finally {
-      _polling = false;
-    }
+  void _onReply(
+    AsyncValue<Reply<QmodemReading>>? _,
+    AsyncValue<Reply<QmodemReading>> next,
+  ) {
+    if (next.isLoading) return;
+    final reading = next.valueOrNull?.data;
+    setState(() {
+      if (reading != null && !next.hasError) {
+        _info = reading.info;
+        _mode = reading.mode;
+        _carriers = reading.carriers;
+      }
+      _error = next.hasError ? next.error.toString() : null;
+      _loading = false;
+    });
+    if (reading != null) _live.value++;
   }
 
+  Future<void> _load() => _poll.refresh();
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      VisibleWhile(screen: _screen, child: _content(context));
+
+  Widget _content(BuildContext context) {
     if (_loading) {
       return const NoobPage(
         title: 'Mobile network',
@@ -216,17 +185,14 @@ class _CellularScreenState extends ConsumerState<CellularScreen> {
               'QModem in LuCI.',
           error: _error,
           onRetry: () {
-            setState(() {
-              _loading = true;
-              _session.modem = null;
-            });
-            _load();
+            setState(() => _loading = true);
+            _poll.retry();
           },
         ),
       );
     }
     final ks = context.ks;
-    final app = ref.read(appStateProvider);
+    final bus = noobBus(ref);
     return NoobPage(
       title: 'Mobile network',
       subtitle: _mode != null
@@ -242,12 +208,12 @@ class _CellularScreenState extends ConsumerState<CellularScreen> {
           ModemActions(
             key: const ValueKey('modem-network'),
             controls: _controls,
-            online: () => routerOnline(app),
+            online: () => routerOnline(bus),
             parts: const {ModemPart.network},
           ),
         NoobSection(
           title: 'Signal',
-          icon: Icons.signal_cellular_alt,
+          icon: LucideIcons.signal,
           children: [
             for (final e in _info)
               if (e.isHeading)
@@ -257,38 +223,42 @@ class _CellularScreenState extends ConsumerState<CellularScreen> {
           ],
         ),
         const SizedBox(height: 16),
-        HistoryRow(app: app),
+        const HistoryRow(),
         if (_modem != null)
           ModemActions(
             key: const ValueKey('modem-fix'),
             controls: _controls,
-            online: () => routerOnline(app),
+            online: () => routerOnline(bus),
             parts: const {ModemPart.fix},
           ),
         const SizedBox(height: 16),
         if (_modem != null) ...[
           ModemPageRow(
+            icon: LucideIcons.radioTower,
             title: 'Towers and bands',
             subtitle: _carriers.isEmpty
                 ? 'Carriers, bands and cell lock'
                 : _carriers.map((c) => c.band).join(' + '),
+            screen: _screen,
             live: _live,
             children: (_) => [
-              ...valueRows('Carriers', Icons.stacked_bar_chart, [
+              ...valueRows('Carriers', LucideIcons.chartColumnStacked, [
                 for (final c in _carriers) (c.label, c.detail),
               ]),
               LockControls(
                 key: const ValueKey('lock-controls'),
-                locks: QmodemLocks(_q),
+                locks: QmodemLocks(_q, write: _queued),
                 nrBand: _carriers.where((c) => c.rat == 'NR').firstOrNull?.band,
-                towers: PreferredTowers(app),
-                guard: CellGuard(app),
+                towers: PreferredTowers(bus, write: _queued),
+                guard: CellGuard(bus, write: _queued),
               ),
             ],
           ),
           ModemPageRow(
+            icon: LucideIcons.cardSim,
             title: 'SIM and APN',
             subtitle: 'SIM, APN and roaming',
+            screen: _screen,
             live: _live,
             children: (_) => [
               SimSettings(
@@ -299,8 +269,10 @@ class _CellularScreenState extends ConsumerState<CellularScreen> {
           ),
         ],
         ModemPageRow(
+          icon: LucideIcons.info,
           title: 'Modem details',
           subtitle: 'All readings and restart',
+          screen: _screen,
           live: _live,
           children: (c) => [
             for (final e in _info)
@@ -310,7 +282,7 @@ class _CellularScreenState extends ConsumerState<CellularScreen> {
               ModemActions(
                 key: const ValueKey('modem-restart'),
                 controls: _controls,
-                online: () => routerOnline(app),
+                online: () => routerOnline(bus),
                 parts: const {ModemPart.restart},
               ),
           ],

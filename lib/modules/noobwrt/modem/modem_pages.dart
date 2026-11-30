@@ -1,34 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
 import '../noob_widgets.dart';
 
 class ModemPageRow extends StatelessWidget {
   const ModemPageRow({
     super.key,
+    required this.icon,
     required this.title,
     required this.subtitle,
+    required this.screen,
     required this.live,
     required this.children,
   });
 
+  final IconData icon;
   final String title;
   final String subtitle;
+  final String screen;
   final Listenable live;
   final List<Widget> Function(BuildContext context) children;
 
   @override
   Widget build(BuildContext context) => KsRow(
+    leading: Icon(icon),
     title: title,
     subtitle: subtitle,
     onTap: () => Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ListenableBuilder(
-          listenable: live,
-          builder: (context, _) =>
-              KsPage(title: title, children: children(context)),
+        builder: (_) => VisibleWhile(
+          screen: screen,
+          child: ListenableBuilder(
+            listenable: live,
+            builder: (context, _) =>
+                KsPage(title: title, children: children(context)),
+          ),
         ),
       ),
     ),

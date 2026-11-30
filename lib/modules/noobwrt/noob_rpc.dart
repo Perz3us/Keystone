@@ -2,7 +2,12 @@
 
 import 'dart:convert';
 
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:keystone/core/net/errors.dart';
+import 'package:keystone/core/net/session.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/core/source/demo_source.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
 class NoobRpcError implements Exception {
   final String message;
@@ -29,61 +34,96 @@ const _ubusErrors = {
   8: 'Not supported',
 };
 
+typedef NoobRunner = Future<T> Function<T>(Future<T> Function() job);
+
+Future<T> directRun<T>(Future<T> Function() job) => job();
+
+const _notLoggedIn = NoobRpcError('Not signed in to a router');
+
+class _SignedOutBus implements Ubus {
+  const _SignedOutBus();
+
+  @override
+  Future<Json> call(
+    String object,
+    String method,
+    Json params, {
+    Duration? timeout,
+  }) => Future<Json>.error(_notLoggedIn);
+
+  @override
+  Future<Json> list(String object) => Future<Json>.error(_notLoggedIn);
+}
+
+Ubus noobBusFrom(Session? session) =>
+    session == null ? const _SignedOutBus() : SessionUbus(session);
+
+Ubus noobBus(WidgetRef ref) => noobBusFrom(ref.read(activeSessionProvider));
+
+Ubus noobBusOf(Ref ref) => noobBusFrom(ref.read(activeSessionProvider));
+
+Ubus noobBusFor(ProviderContainer c) =>
+    noobBusFrom(c.read(activeSessionProvider));
+
+bool noobReviewer(WidgetRef ref) {
+  try {
+    return ref.read(sourceProvider) is DemoSource;
+  } on CoreError {
+    return false;
+  }
+}
+
+Future<T> noobWrite<T>(WidgetRef ref, Future<T> Function(Ubus bus) job) {
+  final bus = noobBus(ref);
+  return ref.read(writeQueueProvider).run(() => job(bus));
+}
+
+NoobRpcError _mapped(CoreError e) {
+  switch (e.kind) {
+    case CoreErrorKind.denied:
+      return NoobRpcError.refused;
+    case CoreErrorKind.notFound:
+      return NoobRpcError(_ubusErrors[4]!);
+    case CoreErrorKind.methodMissing:
+      return NoobRpcError(_ubusErrors[3]!);
+    case CoreErrorKind.timeout:
+      return NoobRpcError.slow;
+    case CoreErrorKind.sessionLost:
+      return _notLoggedIn;
+    case CoreErrorKind.ubus:
+      final code = e.ubusStatus ?? 0;
+      return NoobRpcError(_ubusErrors[code] ?? 'Error $code');
+    default:
+      throw e;
+  }
+}
+
 Future<Map<String, dynamic>> noobCall(
-  AppState app,
+  Ubus bus,
   String object,
   String method, [
   Map<String, dynamic>? params,
 ]) async {
-  final api = app.apiService;
-  final router = app.selectedRouter;
-  if (api == null || router == null || (app.sysauth ?? '').isEmpty) {
-    throw const NoobRpcError('Not logged in to a router');
-  }
-  final Object? res;
   try {
-    res = await api.call(
-      router.ipAddress,
-      app.sysauth!,
-      router.useHttps,
-      object: object,
-      method: method,
-      params: params,
-    );
-  } on Exception catch (e) {
-    final text = '$e'.toLowerCase();
-    if (text.contains('access denied')) {
-      throw NoobRpcError.refused;
-    }
-    if (text.contains('object not found')) throw NoobRpcError(_ubusErrors[4]!);
-    if (text.contains('method not found')) throw NoobRpcError(_ubusErrors[3]!);
-    if (text.contains('timeout')) throw NoobRpcError.slow;
-    rethrow;
+    final data = await bus.call(object, method, {...?params});
+    return Map<String, dynamic>.from(data);
+  } on CoreError catch (e) {
+    throw _mapped(e);
   }
-  if (res is List && res.isNotEmpty) {
-    final code = res[0];
-    if (code is int && code != 0) {
-      throw NoobRpcError(_ubusErrors[code] ?? 'Error $code');
-    }
-    final data = res.length > 1 ? res[1] : null;
-    if (data is Map) return Map<String, dynamic>.from(data);
-    return const {};
-  }
-  throw const NoobRpcError('No reply from the router');
 }
 
-Future<String> noobReadFile(AppState app, String path) async {
-  final r = await noobCall(app, 'file', 'read', {'path': path});
+Future<String> noobReadFile(Ubus bus, String path) async {
+  final r = await noobCall(bus, 'file', 'read', {'path': path});
   return r['data']?.toString() ?? '';
 }
 
-Future<Map<String, dynamic>> noobReadJson(AppState app, String path) async {
-  final data = jsonDecode(await noobReadFile(app, path));
+Future<Map<String, dynamic>> noobReadJson(Ubus bus, String path) async {
+  final data = jsonDecode(await noobReadFile(bus, path));
   return data is Map ? Map<String, dynamic>.from(data) : const {};
 }
 
-Future<List<String>> noobListDir(AppState app, String path) async {
-  final r = await noobCall(app, 'file', 'list', {'path': path});
+Future<List<String>> noobListDir(Ubus bus, String path) async {
+  final r = await noobCall(bus, 'file', 'list', {'path': path});
   final entries = r['entries'];
   if (entries is! List) return const [];
   return [
@@ -99,10 +139,10 @@ String? noobValue(dynamic v) {
 }
 
 Future<List<Map<String, dynamic>>> noobUciSections(
-  AppState app,
+  Ubus bus,
   String config,
 ) async {
-  final r = await noobCall(app, 'uci', 'get', {'config': config});
+  final r = await noobCall(bus, 'uci', 'get', {'config': config});
   final values = r['values'];
   if (values is! Map) return const [];
   final list = [
@@ -114,30 +154,30 @@ Future<List<Map<String, dynamic>>> noobUciSections(
 }
 
 Future<void> noobUciSet(
-  AppState app,
+  Ubus bus,
   String config,
   String section,
   Map<String, String> values,
 ) async {
-  await noobCall(app, 'uci', 'set', {
+  await noobCall(bus, 'uci', 'set', {
     'config': config,
     'section': section,
     'values': values,
   });
-  await noobUciCommit(app, config);
+  await noobUciCommit(bus, config);
 }
 
-Future<void> noobUciCommit(AppState app, String config) async {
+Future<void> noobUciCommit(Ubus bus, String config) async {
   try {
-    await noobCall(app, 'uci', 'commit', {'config': config});
+    await noobCall(bus, 'uci', 'commit', {'config': config});
   } on NoobRpcError catch (e) {
     if (!identical(e, NoobRpcError.refused)) rethrow;
-    await noobCall(app, 'uci', 'apply', {'rollback': false});
+    await noobCall(bus, 'uci', 'apply', {'rollback': false});
   }
 }
 
-Future<Map<String, dynamic>> noobServices(AppState app) =>
-    noobCall(app, 'rc', 'list');
+Future<Map<String, dynamic>> noobServices(Ubus bus) =>
+    noobCall(bus, 'rc', 'list');
 
-Future<void> noobService(AppState app, String name, String action) =>
-    noobCall(app, 'rc', 'init', {'name': name, 'action': action});
+Future<void> noobService(Ubus bus, String name, String action) =>
+    noobCall(bus, 'rc', 'init', {'name': name, 'action': action});

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/utils/client_naming_helper.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/utils/client_naming_helper.dart';
 
 import '../datacap/data_plan_client.dart';
 import '../history/helper_history.dart';
@@ -22,7 +22,7 @@ class UsagePeriod {
 
   final Map<String, DeviceUsage> byMac;
 
-  DeviceUsage? of(String mac) => byMac[ClientNamingHelper.normalizeMac(mac)];
+  DeviceUsage? of(String mac) => byMac[canonicalMac(mac)];
 }
 
 class DevicesInfo {
@@ -51,8 +51,8 @@ int _n(Object? v) => v is num ? v.toInt() : 0;
 
 class DeviceUsageClient {
   DeviceUsageClient(this._call);
-  DeviceUsageClient.of(AppState app)
-    : this((m, p) => noobCall(app, 'keystone.devices', m, p));
+  DeviceUsageClient.of(Ubus bus)
+    : this((m, p) => noobCall(bus, 'keystone.devices', m, p));
 
   final HelperCall _call;
 
@@ -88,8 +88,8 @@ class DeviceUsageClient {
       byMac: {
         for (final d in r['devices'] is List ? r['devices'] as List : const [])
           if (d is Map && '${d['mac']}'.length == 17)
-            ClientNamingHelper.normalizeMac('${d['mac']}'): DeviceUsage(
-              ClientNamingHelper.normalizeMac('${d['mac']}'),
+            canonicalMac('${d['mac']}'): DeviceUsage(
+              canonicalMac('${d['mac']}'),
               _n(d['down']),
               _n(d['up']),
             ),

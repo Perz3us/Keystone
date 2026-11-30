@@ -4,8 +4,8 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
 import '../cellular/preferred_towers.dart';
 import 'history_analysis.dart';
@@ -13,6 +13,7 @@ import 'helper_installer.dart';
 import 'helper_sheet.dart';
 import 'history_chart.dart';
 import 'history_data.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 const _maxPoints = 400;
 final _ranges = {
@@ -157,6 +158,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         if (widget.helper != null) ...[
           const SizedBox(height: 24),
           KsRow(
+            leading: const Icon(LucideIcons.history),
             title: 'Signal history on the router',
             subtitle: !_versionKnown
                 ? null

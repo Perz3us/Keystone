@@ -1,78 +1,101 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-
-import '../modules/noobwrt/alerts/alert_models.dart';
-import '../modules/noobwrt/alerts/alert_notify_plan.dart';
+import 'package:keystone/modules/noobwrt/alerts/alert_models.dart';
+import 'package:keystone/modules/noobwrt/alerts/alert_notify_plan.dart';
 
 const alertsPayload = 'alerts';
 
-final _plugin = FlutterLocalNotificationsPlugin();
-
-AndroidFlutterLocalNotificationsPlugin? get _android => _plugin
-    .resolvePlatformSpecificImplementation<
-      AndroidFlutterLocalNotificationsPlugin
-    >();
-
-const _channel = NotificationDetails(
-  android: AndroidNotificationDetails(
-    'keystone_alerts',
-    'Router alerts',
-    channelDescription: 'Outages, new devices, data and signal',
-  ),
-);
-
 final alertTaps = ValueNotifier<int>(0);
 
-Future<void> initNotifications() async {
-  await _plugin.initialize(
-    settings: const InitializationSettings(
-      android: AndroidInitializationSettings('ic_stat_keystone'),
-    ),
-    onDidReceiveNotificationResponse: (r) {
-      if (r.payload == alertsPayload) alertTaps.value++;
-    },
+final _notes = FlutterLocalNotificationsPlugin();
+Future<void>? _started;
+
+class AlertNote {
+  const AlertNote(this.id, this.title, this.body);
+
+  final int id;
+  final String title;
+  final String body;
+}
+
+AlertNote? alertNote(NotifyPlan plan, String routerName) {
+  const positive = 0x7fffffff;
+  switch (plan) {
+    case NotifyNone():
+      return null;
+    case NotifyOne(:final event):
+      return AlertNote(
+        Object.hash(routerName, event.id) & positive,
+        alertTitle(event),
+        routerName,
+      );
+    case NotifySummary(:final events):
+      final latest = alertTitle(events.last);
+      return AlertNote(
+        routerName.hashCode & positive,
+        '${events.length} events while you were away',
+        '$routerName · Latest: $latest',
+      );
+  }
+}
+
+void countAlertTap(String? payload) {
+  if (payload == alertsPayload) alertTaps.value += 1;
+}
+
+Future<void> initNotifications() {
+  const smallIcon = AndroidInitializationSettings('ic_stat_keystone');
+  final run = _started ??= _notes.initialize(
+    settings: const InitializationSettings(android: smallIcon),
+    onDidReceiveNotificationResponse: (tap) => countAlertTap(tap.payload),
   );
+  return run.onError((Object e, StackTrace st) {
+    _started = null;
+    Error.throwWithStackTrace(e, st);
+  });
 }
 
 Future<void> listenForAlertTaps() async {
   await initNotifications();
-  final launch = await _plugin.getNotificationAppLaunchDetails();
-  if (launch?.didNotificationLaunchApp == true &&
-      launch?.notificationResponse?.payload == alertsPayload) {
-    alertTaps.value++;
-  }
+  final opened = await _notes.getNotificationAppLaunchDetails();
+  if (opened == null || !opened.didNotificationLaunchApp) return;
+  countAlertTap(opened.notificationResponse?.payload);
 }
 
-Future<bool> notificationsAllowed() async =>
-    await _android?.areNotificationsEnabled() ?? false;
+AndroidFlutterLocalNotificationsPlugin? _onAndroid() {
+  return _notes
+      .resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin
+      >();
+}
 
-Future<bool> askForNotifications() async =>
-    await _android?.requestNotificationsPermission() ?? false;
+Future<bool> notificationsAllowed() async {
+  final android = _onAndroid();
+  if (android == null) return false;
+  return await android.areNotificationsEnabled() ?? false;
+}
+
+Future<bool> askForNotifications() async {
+  final android = _onAndroid();
+  if (android == null) return false;
+  return await android.requestNotificationsPermission() ?? false;
+}
 
 Future<void> showAlerts(NotifyPlan plan, String routerName) async {
+  final note = alertNote(plan, routerName);
+  if (note == null) return;
   await initNotifications();
-  switch (plan) {
-    case NotifyNone():
-      return;
-    case NotifyOne(:final event):
-      await _plugin.show(
-        id: Object.hash(routerName, event.id) & 0x7fffffff,
-        title: alertTitle(event),
-        body: routerName,
-        notificationDetails: _channel,
-        payload: alertsPayload,
-      );
-    case NotifySummary(:final events):
-      await _plugin.show(
-        id: routerName.hashCode & 0x7fffffff,
-        title: '${events.length} events while you were away',
-        body: '$routerName · Latest: ${alertTitle(events.last)}',
-        notificationDetails: _channel,
-        payload: alertsPayload,
-      );
-  }
+  const about = 'Outages, new devices, data and signal';
+  const channel = AndroidNotificationDetails(
+    'keystone_alerts',
+    'Router alerts',
+    channelDescription: about,
+  );
+  await _notes.show(
+    id: note.id,
+    title: note.title,
+    body: note.body,
+    notificationDetails: const NotificationDetails(android: channel),
+    payload: alertsPayload,
+  );
 }

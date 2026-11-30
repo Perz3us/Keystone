@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "id": "packages",
+    "configs": {},
+    "status": {
+      "engine": "opkg",
+      "free_bytes": 104857600,
+      "installed": [
+        { "name": "busybox", "version": "1.36.1" },
+        { "name": "curl", "version": "8.9.1" }
+      ]
+    }
+  }
+}

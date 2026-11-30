@@ -1,0 +1,3 @@
+{
+ "data": "#* * * * * sh restart_wg\n* * * * * [ \"$(sysctl -n net.ipv4.conf.all.src_valid_mark)\" = 1 ] && sysctl -qw net.ipv4.conf.all.src_valid_mark=0 && logger -t passwall-tailscale \"src_valid_mark reset\"\n"
+}

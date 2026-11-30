@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/passwall/passwall_view.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/modules/noobwrt/passwall/passwall_view.dart';
 
 Widget _app(Widget child) => MaterialApp(
-  theme: KeystoneTheme.buildDarkTheme(),
+  theme: keystoneDark(),
   home: Scaffold(body: child),
 );
 

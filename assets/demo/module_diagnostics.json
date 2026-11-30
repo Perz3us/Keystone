@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "d1a9c0de",
+  "data": {
+    "id": "diagnostics",
+    "configs": {},
+    "status": {
+      "routes": {
+        "v4": [
+          { "iface": "wan", "destination": "0.0.0.0", "gateway": "192.168.0.1", "mask": "0.0.0.0", "metric": 0 },
+          { "iface": "br-lan", "destination": "192.168.1.0", "gateway": "0.0.0.0", "mask": "255.255.255.0", "metric": 0 }
+        ],
+        "v6": []
+      },
+      "neighbours": [
+        { "ip": "192.168.1.20", "mac": "02:00:00:00:00:20", "state": "REACHABLE", "dev": "br-lan" },
+        { "ip": "192.168.1.31", "mac": "02:00:00:00:00:31", "state": "STALE", "dev": "br-lan" },
+        { "ip": "192.168.0.1", "mac": "02:00:00:00:00:01", "state": "REACHABLE", "dev": "wan" }
+      ],
+      "conntrack": { "count": 812, "max": 16384 },
+      "dns_servers": ["192.168.0.1"]
+    }
+  }
+}

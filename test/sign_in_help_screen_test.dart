@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/screens/sign_in/sign_in_help_screen.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/screens/sign_in/sign_in_help_screen.dart';
 
 const _reset =
     'Press and hold the reset button on the back for about 10 seconds, '
@@ -11,7 +11,7 @@ const _warning =
 
 Future<void> _open(WidgetTester t, {bool openReset = false}) => t.pumpWidget(
   MaterialApp(
-    theme: KeystoneTheme.buildLightTheme(),
+    theme: keystoneLight(),
     home: SignInHelpScreen(
       routerLabel: 'AW1000',
       address: '192.168.1.1',

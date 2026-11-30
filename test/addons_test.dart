@@ -1,32 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import 'package:keystone/core/source/rpcd/ubus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/models/router.dart' as model;
-import 'package:yet_another_luci_app/modules/noobwrt/addons/addons.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/addons/experimental.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/addons/addons_screen.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/helper_installer.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/helper_sheet.dart';
-import 'package:yet_another_luci_app/services/app_update.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/modules/noobwrt/addons/addons.dart';
+import 'package:keystone/modules/noobwrt/addons/experimental.dart';
+import 'package:keystone/modules/noobwrt/addons/addons_screen.dart';
+import 'package:keystone/modules/noobwrt/history/helper_installer.dart';
+import 'package:keystone/modules/noobwrt/history/helper_sheet.dart';
+import 'package:keystone/utils/app_update.dart';
 
-class _App extends Fake implements AppState {
-  _App([this.id = 'r1']);
-  final String id;
-  @override
-  model.Router? get selectedRouter => model.Router(
-    id: id,
-    ipAddress: '192.168.1.1',
-    username: 'root',
-    password: '',
-    useHttps: false,
-  );
-  @override
-  bool get reviewerModeEnabled => false;
-}
+import 'noobwrt/noob_fakes.dart';
+
+class _NoBus extends Fake implements Ubus {}
 
 HelperRelease _rel(String v) =>
     HelperRelease(version: v, ipkUrl: 'https://x/a.ipk', apkUrl: 'https://x/a');
@@ -59,9 +47,11 @@ class _Helper extends Fake implements HelperInstaller {
 
 Future<void> _show(WidgetTester t, Widget w) async {
   await t.pumpWidget(
-    MaterialApp(
-      theme: KeystoneTheme.buildLightTheme(),
-      home: Scaffold(body: w),
+    noobScope(
+      child: MaterialApp(
+        theme: keystoneLight(),
+        home: Scaffold(body: w),
+      ),
     ),
   );
   await t.pumpAndSettle();
@@ -131,7 +121,7 @@ void main() {
 
   Future<void> screen(WidgetTester t, List<Addon> addons) async {
     await t.pumpWidget(const SizedBox());
-    await _show(t, AddonsScreen(app: _App(), addons: addons));
+    await _show(t, AddonsScreen(addons: addons));
   }
 
   testWidgets('updates show under each name and are counted', (t) async {
@@ -177,10 +167,10 @@ void main() {
 
   test('background check runs once per router', () async {
     final one = [add('One', _Helper('0.1.0', '0.2.0'))];
-    await checkAddons(_App('bg'), addons: one);
+    await checkAddons('bg', _NoBus(), addons: one);
     expect(addonUpdatesFor('bg'), 1);
     addonUpdates.value = null;
-    await checkAddons(_App('bg'), addons: one);
+    await checkAddons('bg', _NoBus(), addons: one);
     expect(addonUpdatesFor('bg'), 0);
   });
 
@@ -210,10 +200,7 @@ void main() {
   testWidgets('betas need agreement and turns off freely', (t) async {
     await _show(
       t,
-      AddonsScreen(
-        app: _App(),
-        addons: [add('One', _Helper('0.2.0', '0.2.0'))],
-      ),
+      AddonsScreen(addons: [add('One', _Helper('0.2.0', '0.2.0'))]),
     );
     await t.tap(find.byType(Switch));
     await t.pumpAndSettle();

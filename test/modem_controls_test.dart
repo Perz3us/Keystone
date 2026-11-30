@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/cellular/lock_controls.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_controls.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/modules/noobwrt/cellular/lock_controls.dart';
+import 'package:keystone/modules/noobwrt/modem/modem_controls.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
 class _Fake {
   final calls = <String>[];
@@ -20,7 +20,7 @@ class _Fake {
   }
 }
 
-class _FakeApp extends Fake implements AppState {}
+class _FakeApp extends Fake implements Ubus {}
 
 FiveGModemControls _make(
   _Fake f, {

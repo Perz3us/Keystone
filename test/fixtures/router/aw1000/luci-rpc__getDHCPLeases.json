@@ -1,0 +1,23 @@
+{
+ "dhcp_leases": [
+  {
+   "expires": 556605,
+   "hostname": "LAPTOP-TEST01",
+   "macaddr": "E0:D4:64:AA:BB:02",
+   "ipaddr": "192.168.1.183"
+  },
+  {
+   "expires": 591595,
+   "hostname": "S24-Ultra",
+   "macaddr": "2A:95:C4:AA:BB:01",
+   "ipaddr": "192.168.1.148"
+  },
+  {
+   "expires": 556644,
+   "hostname": "Redmi-Phone",
+   "macaddr": "20:47:DA:AA:BB:03",
+   "ipaddr": "192.168.1.200"
+  }
+ ],
+ "dhcp6_leases": []
+}

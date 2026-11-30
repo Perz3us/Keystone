@@ -1,0 +1,3 @@
+{
+ "data": "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT                                                       \nwwan0\t00000000\tDD75AC0A\t0003\t0\t0\t100\t00000000\t0\t0\t0                                                                            \nwwan0\tD875AC0A\t00000000\t0001\t0\t0\t100\tF8FFFFFF\t0\t0\t0                                                                            \nbr-lan\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0                                                                             \n"
+}

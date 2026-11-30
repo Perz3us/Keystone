@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/screens/stats/wan_usage.dart';
+import 'package:keystone/screens/stats/wan_usage.dart';
 
 final _dump = {
   'interface': [

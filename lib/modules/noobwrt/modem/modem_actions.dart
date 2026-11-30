@@ -3,13 +3,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
 import '../noob_rpc.dart';
 import 'check_and_fix.dart';
 import 'modem_controls.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 bool dumpOnline(Map<String, dynamic> dump) {
   final ifaces = dump['interface'];
@@ -24,9 +25,9 @@ bool dumpOnline(Map<String, dynamic> dump) {
   return false;
 }
 
-Future<bool> routerOnline(AppState app) async {
+Future<bool> routerOnline(Ubus bus) async {
   try {
-    return dumpOnline(await noobCall(app, 'network.interface', 'dump'));
+    return dumpOnline(await noobCall(bus, 'network.interface', 'dump'));
   } catch (_) {
     return false;
   }
@@ -160,12 +161,17 @@ class _ModemActionsState extends State<ModemActions> {
           ),
         if (_canFix)
           KsRow(
+            leading: const Icon(LucideIcons.wrench),
             title: 'Check and fix',
             subtitle: 'Reconnects, then restarts the modem if needed',
             onTap: _busy ? null : _fix,
           ),
         if (_canRestart)
-          KsRow(title: 'Restart modem', onTap: _busy ? null : _restart),
+          KsRow(
+            leading: const Icon(LucideIcons.power),
+            title: 'Restart modem',
+            onTap: _busy ? null : _restart,
+          ),
       ],
     );
   }
@@ -225,8 +231,8 @@ class _FixSheetState extends State<_FixSheet> {
                   height: 20,
                   child: switch (s.ok) {
                     null => const CircularProgressIndicator(strokeWidth: 2),
-                    true => Icon(Icons.check, size: 20, color: ks.ok),
-                    false => Icon(Icons.close, size: 20, color: ks.bad),
+                    true => Icon(LucideIcons.check, size: 20, color: ks.ok),
+                    false => Icon(LucideIcons.x, size: 20, color: ks.bad),
                   },
                 ),
                 const SizedBox(width: 12),

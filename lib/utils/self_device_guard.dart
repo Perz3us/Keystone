@@ -1,246 +1,196 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import 'dart:async';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/modules/firewall_security/utils/firewall_validator.dart';
-import 'package:yet_another_luci_app/utils/client_naming_helper.dart';
-import 'package:yet_another_luci_app/widgets/luci_guardrail.dart';
 
-class SelfDeviceGuard {
-  static Set<String>? _cachedLocalIpsAndMacs;
-  static DateTime? _lastCacheTime;
-  static bool _hasMockAddresses = false;
-  static final Map<String, Set<int>> _routerManagementPortsCache = {};
+import 'package:flutter/widgets.dart';
+import 'package:keystone/utils/client_naming_helper.dart';
+import 'package:keystone/utils/os_platform_integration.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-  @visibleForTesting
-  static void setMockLocalAddresses(Set<String>? addresses) {
-    if (addresses == null) {
-      _cachedLocalIpsAndMacs = null;
-      _lastCacheTime = null;
-      _hasMockAddresses = false;
-    } else {
-      _cachedLocalIpsAndMacs = Set<String>.from(addresses);
-      _lastCacheTime = DateTime.now();
-      _hasMockAddresses = true;
-    }
+bool _blank(String? v) {
+  final t = v?.trim().toLowerCase() ?? '';
+  return t.isEmpty || t == '*' || t == 'any';
+}
+
+bool _mayBeTcp(String? proto) {
+  final t = proto?.trim().toLowerCase() ?? '';
+  if (const {'', 'any', 'all', '*', 'none'}.contains(t)) return true;
+  final words = t.split(RegExp(r'[\s/+]+')).where((w) => w.isNotEmpty);
+  if (words.isEmpty) return true;
+  return words.any((w) => w == 'tcp' || w == 'tcpudp' || w == 'tcp_udp');
+}
+
+List<(int, int)> _portRanges(String spec) {
+  final t = spec.trim().toLowerCase();
+  if (const {'', 'any', 'all', '*'}.contains(t)) return const [(1, 65535)];
+  final out = <(int, int)>[];
+  final piece = RegExp(r'^(\d+)\s*(?:[-:]\s*(\d+))?$');
+  for (final part in t.split(',')) {
+    final m = piece.firstMatch(part.trim());
+    if (m == null) continue;
+    final a = int.parse(m.group(1)!);
+    final b = int.parse(m.group(2) ?? m.group(1)!);
+    if (a >= 1 && b <= 65535 && a <= b) out.add((a, b));
   }
+  return out.isEmpty ? const [(1, 65535)] : out;
+}
 
-  @visibleForTesting
-  static void setMockRouterManagementPorts(String routerId, Set<int>? ports) {
-    if (ports == null) {
-      _routerManagementPortsCache.remove(routerId);
-    } else {
-      _routerManagementPortsCache[routerId] = ports;
-    }
+InternetAddress? _address(String text) =>
+    InternetAddress.tryParse(text.trim().split('%').first);
+
+bool _within(String target, String candidate) {
+  final slash = target.indexOf('/');
+  final net = _address(slash < 0 ? target : target.substring(0, slash));
+  final one = _address(candidate);
+  if (net == null || one == null || net.type != one.type) return false;
+  final width = net.rawAddress.length * 8;
+  final prefix = slash < 0
+      ? width
+      : int.tryParse(target.substring(slash + 1).trim());
+  if (prefix == null || prefix < 0) return false;
+  final a = net.rawAddress;
+  final b = one.rawAddress;
+  for (var bit = 0; bit < prefix && bit < width; bit++) {
+    final mask = 0x80 >> (bit % 8);
+    if ((a[bit ~/ 8] & mask) != (b[bit ~/ 8] & mask)) return false;
   }
+  return true;
+}
 
-  static void setDiscoveredManagementPorts(String routerId, Set<int> ports) {
-    _routerManagementPortsCache[routerId] = ports;
+class _PhoneAddressCache {
+  Set<String>? addresses;
+  DateTime? readAt;
+  bool pinned = false;
+
+  bool get fresh =>
+      addresses != null &&
+      (pinned ||
+          (readAt != null &&
+              DateTime.now().difference(readAt!) <
+                  const Duration(seconds: 10)));
+}
+
+final _phoneCache = _PhoneAddressCache();
+final Map<String, Set<int>> _adminPortsByRouter = {};
+
+@visibleForTesting
+void fakePhoneAddresses(Set<String>? addresses) {
+  _phoneCache
+    ..pinned = addresses != null
+    ..addresses = addresses == null ? null : {...addresses}
+    ..readAt = addresses == null ? null : DateTime.now();
+}
+
+void rememberAdminPorts(String routerId, Set<int> ports) =>
+    _adminPortsByRouter[routerId] = ports;
+
+Set<int> adminPorts([String? routerId]) {
+  final own = routerId == null ? null : _adminPortsByRouter[routerId];
+  return {
+    22,
+    80,
+    443,
+    ...?own,
+    if (own == null)
+      for (final p in _adminPortsByRouter.values) ...p,
+  };
+}
+
+void forgetAdminPorts([String? routerId]) {
+  if (routerId == null) {
+    _adminPortsByRouter.clear();
+  } else {
+    _adminPortsByRouter.remove(routerId);
   }
+}
 
-  static Set<int> getDiscoveredManagementPorts([String? routerId]) {
-    final standard = <int>{22, 80, 443};
-    if (routerId != null && _routerManagementPortsCache.containsKey(routerId)) {
-      return {...standard, ..._routerManagementPortsCache[routerId]!};
-    }
-    if (_routerManagementPortsCache.isNotEmpty) {
-      final allCached = <int>{};
-      for (final p in _routerManagementPortsCache.values) {
-        allCached.addAll(p);
-      }
-      return {...standard, ...allCached};
-    }
-    return standard;
-  }
-
-  static void clearDiscoveredManagementPorts([String? routerId]) {
-    if (routerId != null) {
-      _routerManagementPortsCache.remove(routerId);
-    } else {
-      _routerManagementPortsCache.clear();
-    }
-  }
-
-  static Future<Set<String>> getLocalDeviceAddresses() async {
-    if (_hasMockAddresses && _cachedLocalIpsAndMacs != null) {
-      return _cachedLocalIpsAndMacs!;
-    }
-    final now = DateTime.now();
-    if (_cachedLocalIpsAndMacs != null &&
-        _lastCacheTime != null &&
-        now.difference(_lastCacheTime!) < const Duration(seconds: 10)) {
-      return _cachedLocalIpsAndMacs!;
-    }
-
-    final addresses = <String>{};
-    try {
-      final interfaces = await NetworkInterface.list(
-        includeLoopback: false,
-        includeLinkLocal: true,
-      ).timeout(const Duration(seconds: 2), onTimeout: () => []);
-      for (final iface in interfaces) {
-        for (final addr in iface.addresses) {
-          final clean = addr.address.toLowerCase().trim();
-          if (clean.isNotEmpty) {
-            addresses.add(clean);
-          }
-        }
-      }
-    } catch (_) {}
-
-    _cachedLocalIpsAndMacs = addresses;
-    _lastCacheTime = now;
-    return addresses;
-  }
-
-  static String normalizeMac(String mac) {
-    return ClientNamingHelper.normalizeMac(mac);
-  }
-
-  static Future<bool> isSelfDevice(
-    String? targetMac, [
-    String? targetIp,
-  ]) async {
-    final addresses = await getLocalDeviceAddresses();
-
-    if (targetIp != null && targetIp.isNotEmpty && targetIp != 'N/A') {
-      final cleanIp = targetIp.toLowerCase().trim();
-      if (addresses.contains(cleanIp)) return true;
-
-      if (cleanIp.contains('/')) {
-        for (final addr in addresses) {
-          if (Ipv4CidrUtil.containsCidr(cleanIp, addr)) return true;
-        }
-
-        final parsedCidr = cleanIp.split('/');
-        if (parsedCidr.length == 2) {
-          final prefix = int.tryParse(parsedCidr[1]);
-          final netBytes = Ipv6AddressUtil.tryParse(parsedCidr[0]);
-          if (prefix != null && netBytes != null) {
-            for (final addr in addresses) {
-              final candBytes = Ipv6AddressUtil.tryParse(addr);
-              if (candBytes != null &&
-                  Ipv6AddressUtil.containsIp(netBytes, candBytes, prefix)) {
-                return true;
-              }
-            }
-          }
-        }
-      } else {
-        final targetBytes = Ipv6AddressUtil.tryParse(cleanIp);
-        if (targetBytes != null) {
-          for (final addr in addresses) {
-            final candBytes = Ipv6AddressUtil.tryParse(addr);
-            if (candBytes != null && listEquals(candBytes, targetBytes)) {
-              return true;
-            }
-          }
-        }
+Future<Set<String>> phoneAddresses() async {
+  if (_phoneCache.fresh) return _phoneCache.addresses!;
+  final found = <String>{};
+  final started = DateTime.now();
+  try {
+    final links = await NetworkInterface.list(
+      includeLinkLocal: true,
+    ).timeout(const Duration(seconds: 2), onTimeout: () => const []);
+    for (final link in links) {
+      for (final a in link.addresses) {
+        final text = a.address.toLowerCase().trim();
+        if (text.isNotEmpty) found.add(text);
       }
     }
+  } catch (_) {}
+  _phoneCache
+    ..addresses = found
+    ..readAt = started;
+  return found;
+}
 
-    if (targetMac != null && targetMac.isNotEmpty && targetMac != 'N/A') {
-      final normTargetMac = normalizeMac(targetMac);
-      for (final addr in addresses) {
-        if (normalizeMac(addr) == normTargetMac) return true;
-      }
+bool _usable(String? v) => v != null && v.isNotEmpty && v != 'N/A';
+
+Future<bool> isThisPhone({String? mac, String? ip}) async {
+  final mine = await phoneAddresses();
+  if (_usable(ip)) {
+    final wanted = ip!.toLowerCase().trim();
+    if (mine.contains(wanted) || mine.any((a) => _within(wanted, a))) {
+      return true;
     }
-
-    return false;
   }
-
-  static Future<bool> isManagementLockoutRisk({
-    required String target,
-    required String srcZone,
-    String? destZone,
-    List<String> srcMac = const [],
-    String? srcIp,
-    String? destPort,
-    String? proto,
-    Set<int>? managementPorts,
-    String? routerId,
-  }) async {
-    final cleanTarget = target.trim().toUpperCase();
-    if (cleanTarget != 'DROP' && cleanTarget != 'REJECT') {
-      return false;
-    }
-
-    for (final mac in srcMac) {
-      if (await isSelfDevice(mac)) return true;
-    }
-
-    if (srcIp != null &&
-        srcIp.trim().isNotEmpty &&
-        srcIp.trim() != '*' &&
-        srcIp.trim().toLowerCase() != 'any') {
-      if (await isSelfDevice(null, srcIp)) return true;
-    }
-
-    final isUnrestrictedSource =
-        srcMac.isEmpty &&
-        (srcIp == null ||
-            srcIp.trim().isEmpty ||
-            srcIp.trim() == '*' ||
-            srcIp.trim().toLowerCase() == 'any');
-
-    if (isUnrestrictedSource) {
-      final cleanSrcZone = srcZone.trim().toLowerCase();
-      if (cleanSrcZone == 'lan' || cleanSrcZone == '*') {
-        final cleanDestZone = destZone?.trim().toLowerCase() ?? '';
-        final isInputOrWildcard =
-            cleanDestZone.isEmpty ||
-            cleanDestZone == '*' ||
-            cleanDestZone == 'lan';
-
-        if (isInputOrWildcard) {
-          final isTcp = FirewallValidator.protocolsOverlap(proto, 'tcp');
-          if (isTcp) {
-            final effectiveMgmtPorts =
-                managementPorts ?? getDiscoveredManagementPorts(routerId);
-            final isDestPortManagement =
-                destPort == null ||
-                destPort.trim().isEmpty ||
-                destPort.trim() == '*' ||
-                destPort.trim().toLowerCase() == 'any' ||
-                effectiveMgmtPorts.any(
-                  (p) => FirewallValidator.portsOverlap(destPort, p.toString()),
-                );
-            if (isDestPortManagement) {
-              return true;
-            }
-          }
-        }
-      }
-    }
-
-    return false;
+  if (_usable(mac)) {
+    final wanted = canonicalMac(mac!);
+    if (mine.any((a) => canonicalMac(a) == wanted)) return true;
   }
+  return false;
+}
 
-  static Future<bool> checkSelfActionGuardrail(
-    BuildContext context, {
-    required String actionName,
-    String? targetMac,
-    String? targetIp,
-    String? targetHostname,
-  }) async {
-    final isSelf = await isSelfDevice(targetMac, targetIp);
-    if (!isSelf || !context.mounted) return true;
-
-    final displayName =
-        targetHostname ?? targetIp ?? targetMac ?? 'Current Device';
-
-    final confirmed = await LuciGuardrail.showConfirmation(
-      context,
-      title: 'This is your phone',
-      subtitle:
-          '$displayName is the phone you\'re using. Doing this cuts '
-          'Keystone off from the router.',
-      confirmLabel: 'Do it anyway',
-      isDestructive: true,
-      barrierDismissible: false,
-    );
-
-    return confirmed == true;
+Future<bool> wouldLockOutAdmin({
+  required String target,
+  required String srcZone,
+  String? destZone,
+  List<String> srcMac = const [],
+  String? srcIp,
+  String? destPort,
+  String? proto,
+  Set<int>? managementPorts,
+  String? routerId,
+}) async {
+  final verdict = target.trim().toUpperCase();
+  if (verdict != 'DROP' && verdict != 'REJECT') return false;
+  for (final mac in srcMac) {
+    if (await isThisPhone(mac: mac)) return true;
   }
+  final anySource = _blank(srcIp);
+  if (!anySource && await isThisPhone(ip: srcIp)) return true;
+  if (srcMac.isNotEmpty || !anySource) return false;
+
+  final from = srcZone.trim().toLowerCase();
+  if (from != 'lan' && from != '*') return false;
+  final to = destZone?.trim().toLowerCase() ?? '';
+  if (to.isNotEmpty && to != '*' && to != 'lan') return false;
+  if (!_mayBeTcp(proto)) return false;
+  if (_blank(destPort)) return true;
+  final ranges = _portRanges(destPort!);
+  final watched = managementPorts ?? adminPorts(routerId);
+  return watched.any((p) => ranges.any((r) => p >= r.$1 && p <= r.$2));
+}
+
+Future<bool> confirmNotThisPhone(
+  BuildContext context, {
+  String? mac,
+  String? ip,
+  String? hostname,
+}) async {
+  if (!await isThisPhone(mac: mac, ip: ip) || !context.mounted) return true;
+  final who = hostname ?? ip ?? mac ?? 'Current device';
+  unawaited(buzz(Buzz.medium));
+  return ksConfirm(
+    context,
+    title: 'This is your phone',
+    body:
+        '$who is the phone you’re using. Doing this would cut Keystone off '
+        'from the router.',
+    action: 'Do it anyway',
+    danger: true,
+    dismissible: false,
+  );
 }

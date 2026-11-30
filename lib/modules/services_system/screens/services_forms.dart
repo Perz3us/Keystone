@@ -1,245 +1,54 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import 'package:yet_another_luci_app/l10n/app_localizations.dart';
-import 'package:yet_another_luci_app/utils/internet_link.dart';
-import '../models/ddns_info.dart';
+import 'package:keystone/core/model/network.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/utils/internet_link.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-class CronPreset {
-  final String id;
-  final String label;
-  final String expression;
-  const CronPreset(this.id, this.label, this.expression);
+import '../services_models.dart';
+import '../services_writer.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-  String getLocalizedLabel(AppLocalizations? l10n) {
-    switch (id) {
-      case 'every_5_min':
-        return l10n?.cronPresetEvery5Min ?? label;
-      case 'every_15_min':
-        return l10n?.cronPresetEvery15Min ?? label;
-      case 'every_hour':
-        return l10n?.cronPresetEveryHour ?? label;
-      case 'every_day_midnight':
-        return l10n?.cronPresetEveryDayMidnight ?? label;
-      case 'every_day_4am':
-        return l10n?.cronPresetEveryDay4Am ?? label;
-      case 'every_weekday_midnight':
-        return l10n?.cronPresetEveryWeekdayMidnight ?? label;
-      case 'every_sunday_midnight':
-        return l10n?.cronPresetEverySundayMidnight ?? label;
-      case 'first_day_month_midnight':
-        return l10n?.cronPresetFirstDayMonthMidnight ?? label;
-      case 'custom':
-        return l10n?.cronPresetCustomExpression ?? label;
-      default:
-        return label;
-    }
-  }
-}
-
-const List<CronPreset> kCronPresets = [
-  CronPreset('every_5_min', 'Every 5 Minutes', '*/5 * * * *'),
-  CronPreset('every_15_min', 'Every 15 Minutes', '*/15 * * * *'),
-  CronPreset('every_hour', 'Every Hour', '0 * * * *'),
-  CronPreset(
-    'every_day_midnight',
-    'Every Day at Midnight (12:00 AM)',
-    '0 0 * * *',
-  ),
-  CronPreset('every_day_4am', 'Every Day at 4:00 AM', '0 4 * * *'),
-  CronPreset(
-    'every_weekday_midnight',
-    'Every Weekday (Mon-Fri) at Midnight',
-    '0 0 * * 1-5',
-  ),
-  CronPreset('every_sunday_midnight', 'Every Sunday at Midnight', '0 0 * * 0'),
-  CronPreset(
-    'first_day_month_midnight',
-    'First Day of Every Month at Midnight',
-    '0 0 1 * *',
-  ),
-  CronPreset('custom', 'Custom Expression', ''),
+List<Map<String, Object?>> linksOf(NetworkData? net) => [
+  for (final i in net?.interfaces ?? const <NetInterface>[])
+    if (i.name != null)
+      {
+        'interface': i.name,
+        'device': ?i.device,
+        if (i.wan == true)
+          'route': [
+            {'target': '0.0.0.0', 'mask': 0},
+          ],
+      },
 ];
 
-class CronValidator {
-  static String? validateExpression(String expr) {
-    final trimmed = expr.trim();
-    if (trimmed.isEmpty) return 'Cron expression cannot be empty';
-
-    final parts = trimmed.split(RegExp(r'\s+'));
-    if (parts.length != 5) {
-      return 'Must contain 5 fields: minute hour day-of-month month day-of-week';
-    }
-
-    final fields = [
-      (parts[0], 'Minute', 0, 59),
-      (parts[1], 'Hour', 0, 23),
-      (parts[2], 'Day of Month', 1, 31),
-      (parts[3], 'Month', 1, 12),
-      (parts[4], 'Day of Week', 0, 7),
-    ];
-
-    for (final f in fields) {
-      final err = _validateField(f.$1, f.$2, f.$3, f.$4);
-      if (err != null) return err;
-    }
-
-    return null;
-  }
-
-  static String? _validateField(String value, String name, int min, int max) {
-    if (value == '*') return null;
-
-    if (value.contains('/')) {
-      final subparts = value.split('/');
-      if (subparts.length != 2) return 'Invalid step format in $name';
-      final step = int.tryParse(subparts[1]);
-      if (step == null || step <= 0) return 'Invalid step number in $name';
-      if (subparts[0] != '*') {
-        final err = _validateField(subparts[0], name, min, max);
-        if (err != null) return err;
-      }
-      return null;
-    }
-
-    if (value.contains(',')) {
-      for (final item in value.split(',')) {
-        final err = _validateField(item, name, min, max);
-        if (err != null) return err;
-      }
-      return null;
-    }
-
-    if (value.contains('-')) {
-      final range = value.split('-');
-      if (range.length != 2) return 'Invalid range in $name';
-      final start = int.tryParse(range[0]);
-      final end = int.tryParse(range[1]);
-      if (start == null || end == null) return 'Invalid range numbers in $name';
-      if (start < min || start > max || end < min || end > max) {
-        return '$name range must be between $min and $max';
-      }
-      if (start > end) return '$name start cannot exceed end';
-      return null;
-    }
-
-    final numVal = int.tryParse(value);
-    if (numVal == null) return 'Invalid character in $name';
-    if (numVal < min || numVal > max) {
-      return '$name must be between $min and $max';
-    }
-
-    return null;
-  }
-
-  static String describeSchedule(String expr, [AppLocalizations? l10n]) {
-    final trimmed = expr.trim();
-    if (validateExpression(trimmed) != null) {
-      return l10n?.cronCustomSchedule ?? 'Custom schedule';
-    }
-
-    for (final preset in kCronPresets) {
-      if (preset.expression == trimmed) {
-        return preset.getLocalizedLabel(l10n);
-      }
-    }
-
-    final parts = trimmed.split(RegExp(r'\s+'));
-    if (parts.length == 5) {
-      final min = parts[0];
-      final hour = parts[1];
-      final dom = parts[2];
-      final mon = parts[3];
-      final dow = parts[4];
-
-      if (min == '*' && hour == '*' && dom == '*' && mon == '*' && dow == '*') {
-        return l10n?.cronRunsEveryMinute ?? 'Runs every minute';
-      }
-      if (min.startsWith('*/') &&
-          hour == '*' &&
-          dom == '*' &&
-          mon == '*' &&
-          dow == '*') {
-        final step = min.substring(2);
-        return l10n?.cronRunsEveryXMinutes(step) ?? 'Runs every $step minutes';
-      }
-      if (hour.startsWith('*/') && dom == '*' && mon == '*' && dow == '*') {
-        final step = hour.substring(2);
-        final m = int.tryParse(min) ?? 0;
-        final mStr = m.toString().padLeft(2, '0');
-        return l10n?.cronRunsEveryXHoursAt(step, mStr) ??
-            'Runs every $step hours at :$mStr';
-      }
-
-      final h = int.tryParse(hour);
-      final m = int.tryParse(min);
-
-      if (h != null && m != null) {
-        final period = h >= 12 ? 'PM' : 'AM';
-        final h12 = h == 0 ? 12 : (h > 12 ? h - 12 : h);
-        final mStr = m.toString().padLeft(2, '0');
-        final timeStr = '$h12:$mStr $period';
-
-        if (dom == '*' && mon == '*' && dow == '*') {
-          return l10n?.cronRunsEveryDayAt(timeStr) ??
-              'Runs every day at $timeStr';
-        }
-        if (dom == '*' && mon == '*' && (dow == '0' || dow == '7')) {
-          return l10n?.cronRunsEverySundayAt(timeStr) ??
-              'Runs every Sunday at $timeStr';
-        }
-        if (dom == '*' && mon == '*' && dow == '1-5') {
-          return l10n?.cronRunsOnWeekdaysAt(timeStr) ??
-              'Runs on weekdays (Mon-Fri) at $timeStr';
-        }
-        if (dom != '*' && mon == '*' && dow == '*') {
-          return l10n?.cronRunsOnDayOfMonthAt(dom, timeStr) ??
-              'Runs on day $dom of every month at $timeStr';
-        }
-      }
-    }
-    return l10n?.cronRunsOnSchedule(trimmed) ?? 'Runs on schedule ($trimmed)';
-  }
-
-  static String? validateCommand(String command) {
-    final trimmed = command.trim();
-    if (trimmed.isEmpty) return 'Command cannot be empty';
-    if (trimmed.contains('\n') || trimmed.contains('\r')) {
-      return 'Command cannot contain newlines';
-    }
-    if (trimmed.length > 500) {
-      return 'Command is too long (max 500 characters)';
-    }
-    return null;
-  }
-
-  static String? checkDangerousCommandWarning(String command) {
-    final lower = command.toLowerCase();
-    if (lower.contains('rm -rf /') ||
-        lower.contains('rm -rf *') ||
-        lower.contains('mkfs')) {
-      return 'CAUTION: This command contains potentially destructive removal operations!';
-    }
-    if (lower.contains('dd if=') && lower.contains('of=/dev/')) {
-      return 'CAUTION: Direct raw disk writes detected!';
-    }
-    return null;
-  }
+enum _Field {
+  lookupHost,
+  domain,
+  username,
+  password,
+  updateUrl,
+  ipUrl,
+  checkInterval,
 }
 
 class DdnsEditDialog extends StatefulWidget {
-  final DdnsInstance? existingInstance;
+  final DdnsName? editing;
+  final String newName;
   final List<Object?> links;
-  final Future<bool> Function(DdnsInstance instance) onSave;
-  final Future<DdnsValidationResult> Function(DdnsInstance instance) onTest;
+  final Future<String?> Function()? readPassword;
+  final Future<bool> Function(DdnsName name, bool keepPassword) onSave;
+  final Future<DdnsTest> Function(DdnsName name) onTest;
 
   const DdnsEditDialog({
     super.key,
-    this.existingInstance,
+    this.editing,
+    this.newName = 'myddns_ipv4',
     this.links = const [],
+    this.readPassword,
     required this.onSave,
     required this.onTest,
   });
@@ -249,95 +58,96 @@ class DdnsEditDialog extends StatefulWidget {
 }
 
 class DdnsEditDialogState extends State<DdnsEditDialog> {
-  final _formKey = GlobalKey<FormState>();
-  late TextEditingController _nameController;
-  late TextEditingController _lookupHostController;
-  late TextEditingController _domainController;
-  late TextEditingController _usernameController;
-  late TextEditingController _passwordController;
-  late TextEditingController _updateUrlController;
-  late TextEditingController _ipUrlController;
-  late TextEditingController _checkIntervalController;
-  late TextEditingController _forceIntervalController;
+  final _form = GlobalKey<FormState>();
+  final _text = {for (final f in _Field.values) f: TextEditingController()};
 
-  late String _selectedServiceName;
+  late String _serviceId;
   late String _interface;
   late String _ipSource;
   late String _checkUnit;
-  late String _forceUnit;
   late bool _enabled;
   late bool _useHttps;
-  bool _obscurePassword = true;
-  bool _isSaving = false;
-  bool _isTesting = false;
-  DdnsValidationResult? _testResult;
+  String _readPassword = '';
+  bool _typedPassword = false;
+  bool _hidePassword = true;
+  bool _saving = false;
+  bool _testing = false;
+  DdnsTest? _testOutcome;
+
+  TextEditingController _c(_Field f) => _text[f]!;
+
+  String _value(_Field f) => _c(f).text.trim();
+
+  static Map<_Field, String> _savedText(DdnsName? n) => {
+    _Field.lookupHost: n?.lookupHost ?? '',
+    _Field.domain: n?.domain ?? '',
+    _Field.username: n?.username ?? '',
+    _Field.updateUrl: n?.updateUrl ?? '',
+    _Field.ipUrl: n?.ipUrl ?? '',
+    _Field.checkInterval: '${n?.checkInterval ?? 10}',
+  };
+
+  (String, String, String, String, bool, bool) get _choices =>
+      (_serviceId, _interface, _ipSource, _checkUnit, _enabled, _useHttps);
 
   @override
   void initState() {
     super.initState();
-    final inst = widget.existingInstance;
-    _selectedServiceName =
-        inst?.serviceName ?? kDdnsProviderPresets.first.serviceName;
-    _nameController = TextEditingController(text: inst?.name ?? 'myddns_ipv4');
-    _lookupHostController = TextEditingController(text: inst?.lookupHost ?? '');
-    _domainController = TextEditingController(text: inst?.domain ?? '');
-    _usernameController = TextEditingController(text: inst?.username ?? '');
-    _passwordController = TextEditingController(text: inst?.password ?? '');
-    _updateUrlController = TextEditingController(text: inst?.updateUrl ?? '');
-    _ipUrlController = TextEditingController(
-      text: (inst?.ipUrl != null && inst!.ipUrl.isNotEmpty)
-          ? inst.ipUrl
-          : 'https://ipv4.icanhazip.com',
-    );
-    _checkIntervalController = TextEditingController(
-      text: (inst?.checkInterval ?? 10).toString(),
-    );
-    _forceIntervalController = TextEditingController(
-      text: (inst?.forceInterval ?? 24).toString(),
-    );
+    final current = widget.editing;
+    _savedText(current).forEach((f, v) => _c(f).text = v);
+    if (_c(_Field.ipUrl).text.isEmpty) {
+      _c(_Field.ipUrl).text = 'https://ipv4.icanhazip.com';
+    }
+    _serviceId = current?.service ?? ddnsServices.first.id;
 
     final names = _links.map((l) => '${l['interface']}').toSet();
-    final saved = inst?.interface;
+    final saved = current?.interface;
     _interface = saved != null && (names.isEmpty || names.contains(saved))
         ? saved
         : internetInterface(_links)?['interface']?.toString() ?? saved ?? 'wan';
-    _ipSource = inst?.ipSource ?? 'web';
-    _checkUnit = inst?.checkUnit ?? 'minutes';
-    _forceUnit = inst?.forceUnit ?? 'hours';
-    _enabled = inst?.enabled ?? true;
-    _useHttps = inst?.useHttps ?? true;
+    _ipSource = current?.ipSource ?? 'web';
+    _checkUnit = current?.checkUnit ?? 'minutes';
+    _enabled = current?.enabled ?? true;
+    _useHttps = current?.https ?? true;
+    final read = widget.readPassword;
+    if (read != null) unawaited(_loadPassword(read));
   }
 
+  Future<void> _loadPassword(Future<String?> Function() read) async {
+    String? value;
+    try {
+      value = await read();
+    } catch (_) {}
+    if (!mounted || value == null || value == '__set__') return;
+    setState(() {
+      _readPassword = value!;
+      if (!_typedPassword) _c(_Field.password).text = value;
+    });
+  }
+
+  bool get _keepPassword => _value(_Field.password) == _readPassword;
+
   bool get _isDirty {
-    if (widget.existingInstance == null) return true;
-    final inst = widget.existingInstance!;
-    return _nameController.text.trim() != inst.name ||
-        _lookupHostController.text.trim() != inst.lookupHost ||
-        _domainController.text.trim() != inst.domain ||
-        _usernameController.text.trim() != inst.username ||
-        _passwordController.text.trim() != inst.password ||
-        _selectedServiceName != inst.serviceName ||
-        _interface != inst.interface ||
-        _ipSource != inst.ipSource ||
-        _ipUrlController.text.trim() != inst.ipUrl ||
-        _updateUrlController.text.trim() != inst.updateUrl ||
-        _checkIntervalController.text.trim() != inst.checkInterval.toString() ||
-        _checkUnit != inst.checkUnit ||
-        _enabled != inst.enabled ||
-        _useHttps != inst.useHttps;
+    final current = widget.editing;
+    if (current == null || !_keepPassword) return true;
+    final saved = _savedText(current);
+    if (saved.keys.any((f) => _value(f) != saved[f])) return true;
+    return _choices !=
+        (
+          current.service,
+          current.interface,
+          current.ipSource,
+          current.checkUnit,
+          current.enabled,
+          current.https,
+        );
   }
 
   @override
   void dispose() {
-    _nameController.dispose();
-    _lookupHostController.dispose();
-    _domainController.dispose();
-    _usernameController.dispose();
-    _passwordController.dispose();
-    _updateUrlController.dispose();
-    _ipUrlController.dispose();
-    _checkIntervalController.dispose();
-    _forceIntervalController.dispose();
+    for (final c in _text.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -355,65 +165,66 @@ class DdnsEditDialogState extends State<DdnsEditDialog> {
     };
   }
 
-  DdnsProviderPreset get _currentPreset => kDdnsProviderPresets.firstWhere(
-    (p) => p.serviceName == _selectedServiceName,
-    orElse: () => kDdnsProviderPresets.last,
+  DdnsService get _service => ddnsServices.firstWhere(
+    (p) => p.id == _serviceId,
+    orElse: () => ddnsServices.last,
   );
 
-  DdnsInstance _buildCurrentInstance() {
-    return DdnsInstance(
-      name: _nameController.text.trim(),
+  DdnsName _draft() {
+    final old = widget.editing;
+    return DdnsName(
+      name: old?.name ?? widget.newName,
       enabled: _enabled,
-      serviceName: _selectedServiceName,
-      lookupHost: _lookupHostController.text.trim(),
-      domain: _domainController.text.trim(),
-      username: _usernameController.text.trim(),
-      password: _passwordController.text.trim(),
+      service: _serviceId,
+      lookupHost: _value(_Field.lookupHost),
+      domain: _value(_Field.domain),
+      username: _value(_Field.username),
+      password: _value(_Field.password),
       interface: _interface,
       ipSource: _ipSource,
       ipNetwork: _ipSource == 'network'
           ? _interface
-          : widget.existingInstance?.ipNetwork ?? _interface,
+          : old?.ipNetwork ?? _interface,
       ipInterface:
           _links
               .where((l) => l['interface'] == _interface)
               .map(linkDevice)
+              .nonNulls
               .firstOrNull ??
-          widget.existingInstance?.ipInterface ??
+          old?.ipInterface ??
           '',
-      ipUrl: _ipUrlController.text.trim(),
-      updateUrl: _updateUrlController.text.trim(),
-      useHttps: _useHttps,
-      checkInterval: int.tryParse(_checkIntervalController.text) ?? 10,
+      ipUrl: _value(_Field.ipUrl),
+      updateUrl: _value(_Field.updateUrl),
+      updateScript: old?.updateScript ?? '',
+      https: _useHttps,
+      checkInterval: int.tryParse(_c(_Field.checkInterval).text) ?? 10,
       checkUnit: _checkUnit,
-      forceInterval: int.tryParse(_forceIntervalController.text) ?? 24,
-      forceUnit: _forceUnit,
+      forceInterval: old?.forceInterval ?? 24,
+      forceUnit: old?.forceUnit ?? 'hours',
     );
   }
 
-  Future<void> _runTest() async {
-    if (!_formKey.currentState!.validate()) return;
+  Future<void> _testConnection() async {
     setState(() {
-      _isTesting = true;
-      _testResult = null;
+      _testing = true;
+      _testOutcome = null;
     });
-
-    final testRes = await widget.onTest(_buildCurrentInstance());
+    final outcome = await widget.onTest(_draft());
     if (mounted) {
       setState(() {
-        _isTesting = false;
-        _testResult = testRes;
+        _testing = false;
+        _testOutcome = outcome;
       });
     }
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
-    setState(() => _isSaving = true);
-
-    final ok = await widget.onSave(_buildCurrentInstance());
+    if (!_form.currentState!.validate()) return;
+    setState(() => _saving = true);
+    final keep = widget.editing != null && _keepPassword;
+    final ok = await widget.onSave(_draft(), keep);
     if (mounted) {
-      setState(() => _isSaving = false);
+      setState(() => _saving = false);
       if (ok) Navigator.of(context).pop();
     }
   }
@@ -421,10 +232,10 @@ class DdnsEditDialogState extends State<DdnsEditDialog> {
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    final preset = _currentPreset;
-    final isEditing = widget.existingInstance != null;
-    final busy = _isSaving || _isTesting;
-    final test = _testResult;
+    final preset = _service;
+    final isEdit = widget.editing != null;
+    final busy = _saving || _testing;
+    final test = _testOutcome;
     const urls = [
       ('https://ipv4.icanhazip.com', 'icanhazip'),
       ('https://api.ipify.org', 'ipify'),
@@ -433,25 +244,27 @@ class DdnsEditDialogState extends State<DdnsEditDialog> {
     ];
 
     return KsFormPage(
-      title: isEditing ? 'Change the name' : 'Add a name',
+      title: isEdit ? 'Change the name' : 'Add a name',
       subtitle: 'A web address that follows this router',
       action: 'Save',
-      busy: _isSaving,
-      formKey: _formKey,
-      onAction: busy || (isEditing && !_isDirty) ? null : _save,
+      busy: _saving,
+      formKey: _form,
+      onAction: busy || (isEdit && !_isDirty) ? null : _save,
       children: [
         KsChoice<String>(
           label: 'Name service',
-          value: _selectedServiceName,
+          value: _serviceId,
           options: [
-            for (final p in kDdnsProviderPresets) (p.serviceName, p.label),
+            for (final p in ddnsServices) (p.id, p.label),
+            if (!ddnsServices.any((p) => p.id == _serviceId))
+              (_serviceId, _serviceId),
           ],
-          onChanged: (v) => setState(() => _selectedServiceName = v),
+          onChanged: (v) => setState(() => _serviceId = v),
         ),
         KsField(
           label: 'Your web address',
-          controller: _lookupHostController,
-          hint: preset.lookupHostHint,
+          controller: _c(_Field.lookupHost),
+          hint: preset.host,
           onChanged: (_) => setState(() {}),
           validator: (v) => (v ?? '').trim().isEmpty
               ? 'Enter the address to keep up to date.'
@@ -459,38 +272,35 @@ class DdnsEditDialogState extends State<DdnsEditDialog> {
         ),
         KsField(
           label: 'Domain at the service',
-          controller: _domainController,
-          hint: preset.domainHint,
+          controller: _c(_Field.domain),
+          hint: preset.domain,
           onChanged: (_) => setState(() {}),
         ),
         KsField(
           label: 'User name or ID',
-          controller: _usernameController,
-          hint: preset.usernameHint,
+          controller: _c(_Field.username),
+          hint: preset.user,
           onChanged: (_) => setState(() {}),
         ),
         KsField(
           label: 'Password or token',
-          controller: _passwordController,
-          hint: preset.passwordHint,
-          obscure: _obscurePassword,
-          onChanged: (_) => setState(() {}),
+          controller: _c(_Field.password),
+          hint: preset.password,
+          obscure: _hidePassword,
+          onChanged: (_) => setState(() => _typedPassword = true),
           suffix: IconButton(
-            tooltip: _obscurePassword ? 'Show' : 'Hide',
+            tooltip: _hidePassword ? 'Show' : 'Hide',
             icon: Icon(
-              _obscurePassword
-                  ? Icons.visibility_outlined
-                  : Icons.visibility_off_outlined,
+              _hidePassword ? LucideIcons.eye : LucideIcons.eyeOff,
               color: ks.mu,
             ),
-            onPressed: () =>
-                setState(() => _obscurePassword = !_obscurePassword),
+            onPressed: () => setState(() => _hidePassword = !_hidePassword),
           ),
         ),
-        if (preset.requiresCustomUrl)
+        if (preset.custom)
           KsField(
             label: 'Update link',
-            controller: _updateUrlController,
+            controller: _c(_Field.updateUrl),
             hint: 'https://…/update?host=[DOMAIN]&ip=[IP]',
             help: '[USERNAME], [PASSWORD], [DOMAIN] and [IP] are filled in',
             onChanged: (_) => setState(() {}),
@@ -515,7 +325,7 @@ class DdnsEditDialogState extends State<DdnsEditDialog> {
         if (_ipSource == 'web') ...[
           KsField(
             label: 'Website that tells it',
-            controller: _ipUrlController,
+            controller: _c(_Field.ipUrl),
             hint: 'https://ipv4.icanhazip.com',
             onChanged: (_) => setState(() {}),
             validator: (v) => _ipSource == 'web' && (v ?? '').trim().isEmpty
@@ -529,8 +339,8 @@ class DdnsEditDialogState extends State<DdnsEditDialog> {
               for (final (u, l) in urls)
                 ChoiceChip(
                   label: Text(l),
-                  selected: _ipUrlController.text.trim() == u,
-                  onSelected: (_) => setState(() => _ipUrlController.text = u),
+                  selected: _value(_Field.ipUrl) == u,
+                  onSelected: (_) => setState(() => _c(_Field.ipUrl).text = u),
                 ),
             ],
           ),
@@ -556,7 +366,7 @@ class DdnsEditDialogState extends State<DdnsEditDialog> {
             Expanded(
               child: KsField(
                 label: 'Check every',
-                controller: _checkIntervalController,
+                controller: _c(_Field.checkInterval),
                 keyboardType: TextInputType.number,
                 onChanged: (_) => setState(() {}),
               ),
@@ -583,19 +393,17 @@ class DdnsEditDialogState extends State<DdnsEditDialog> {
         ),
         const SizedBox(height: 12),
         OutlinedButton(
-          onPressed: busy ? null : _runTest,
-          child: Text(_isTesting ? 'Trying it…' : 'Try it now'),
+          onPressed: busy ? null : _testConnection,
+          child: Text(_testing ? 'Trying it…' : 'Try it now'),
         ),
         if (test != null) ...[
           const SizedBox(height: 12),
-          KsBanner(
-            test.isValid
-                ? 'It works. The service took the update.'
-                : (test.errorMessage ?? "It didn't work."),
-            bad: !test.isValid,
-          ),
-          if (test.testOutput case final o? when o.trim().isNotEmpty)
-            SelectableText(o.trim(), style: KeystoneType.address(ks.tx2)),
+          KsBanner(test.words, bad: !test.good),
+          if (test.output.trim().isNotEmpty)
+            SelectableText(
+              test.output.trim(),
+              style: KeystoneType.address(ks.tx2),
+            ),
         ],
       ],
     );

@@ -4,36 +4,57 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/align_screen.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_metrics.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/modules/noobwrt/modem/align_screen.dart';
+import 'package:keystone/core/net/session.dart';
 
-ModemMetrics _m(Object? rsrp) =>
-    ModemMetrics({'rsrp': rsrp, 'sinr': '12', 'rsrq': '-9'});
+import 'noobwrt/noob_fakes.dart';
+
+Map<String, Object?> _m(Object? rsrp) => {
+  'rsrp': rsrp,
+  'sinr': '12',
+  'rsrq': '-9',
+};
+
+FakeSession _session(
+  Future<Map<String, Object?>> Function() reading, [
+  void Function()? onRead,
+]) => FakeSession((object, method, params) async {
+  if (method == 'exec') return {'stdout': '', 'code': 0};
+  onRead?.call();
+  return fileReply(await reading());
+});
+
+Widget _app(Widget child, Session session) => noobScope(
+  session: session,
+  child: MaterialApp(theme: keystoneDark(), home: child),
+);
 
 Future<void> _open(
   WidgetTester t,
-  Future<ModemMetrics> Function() read,
+  Future<Map<String, Object?>> Function() read,
   void Function(double) tone,
 ) async {
   await t.pumpWidget(
-    MaterialApp(
-      theme: KeystoneTheme.buildDarkTheme(),
-      home: Builder(
+    _app(
+      Builder(
         builder: (c) => TextButton(
           onPressed: () => Navigator.of(c).push(
             MaterialPageRoute<void>(
-              builder: (_) => AlignScreen(read: read, tone: tone),
+              builder: (_) => AlignScreen(file: 'metrics_a.json', tone: tone),
             ),
           ),
           child: const Text('go'),
         ),
       ),
+      _session(read),
     ),
   );
   await t.tap(find.text('go'));
   await t.pumpAndSettle();
 }
+
+void _noTone(double _) {}
 
 void main() {
   test('alignPitch maps and clamps', () {
@@ -110,17 +131,11 @@ void main() {
 
   testWidgets('skips a poll while a read is in flight', (t) async {
     var reads = 0;
-    final slow = Completer<ModemMetrics>();
+    final slow = Completer<Map<String, Object?>>();
     await t.pumpWidget(
-      MaterialApp(
-        theme: KeystoneTheme.buildDarkTheme(),
-        home: AlignScreen(
-          read: () {
-            reads++;
-            return slow.future;
-          },
-          tone: (_) {},
-        ),
+      _app(
+        const AlignScreen(file: 'metrics_a.json', tone: _noTone),
+        _session(() => slow.future, () => reads++),
       ),
     );
     await t.pump(const Duration(seconds: 4));
@@ -132,20 +147,14 @@ void main() {
   testWidgets('a hung read times out and polling goes on', (t) async {
     var reads = 0;
     await t.pumpWidget(
-      MaterialApp(
-        theme: KeystoneTheme.buildDarkTheme(),
-        home: AlignScreen(
-          read: () {
-            reads++;
-            return Completer<ModemMetrics>().future;
-          },
-          tone: (_) {},
-        ),
+      _app(
+        const AlignScreen(file: 'metrics_a.json', tone: _noTone),
+        _session(() => Completer<Map<String, Object?>>().future, () => reads++),
       ),
     );
     await t.pump(const Duration(seconds: 4));
     expect(reads, 1);
-    await t.pump(const Duration(seconds: 2));
+    await t.pump(const Duration(seconds: 6));
     expect(reads, 2);
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 5));

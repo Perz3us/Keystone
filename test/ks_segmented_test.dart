@@ -2,13 +2,13 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
 void main() {
   for (final (name, theme) in [
-    ('light', KeystoneTheme.buildLightTheme()),
-    ('dark', KeystoneTheme.buildDarkTheme()),
+    ('light', keystoneLight()),
+    ('dark', keystoneDark()),
   ]) {
     testWidgets('segmented control picks the tapped option ($name)', (t) async {
       var value = 4;

@@ -1,0 +1,45 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "interfaces": [
+      {
+        "name": "wan",
+        "proto": "dhcp",
+        "up": true,
+        "device": "eth0.2",
+        "ipv4": ["192.168.10.2"],
+        "ipv6": ["fd00::2"],
+        "gateway": "192.168.10.1",
+        "dns": ["192.168.10.1"],
+        "uptime": 3600,
+        "rx": 123456789,
+        "tx": 9876543,
+        "wan": true,
+        "kind": "wan",
+        "ports": [{ "name": "eth0", "up": true, "speed": 1000, "duplex": "full" }]
+      },
+      {
+        "name": "lan",
+        "proto": "static",
+        "up": true,
+        "device": "br-lan",
+        "ipv4": ["192.168.1.1"],
+        "ipv6": [],
+        "gateway": "",
+        "dns": ["192.168.1.1"],
+        "uptime": 86400,
+        "rx": 987654321,
+        "tx": 123456789,
+        "wan": false,
+        "kind": "lan",
+        "ports": [
+          { "name": "eth1", "up": true, "speed": 100, "duplex": "half" },
+          { "name": "eth2", "up": false, "speed": 0, "duplex": "full" }
+        ]
+      }
+    ]
+  }
+}

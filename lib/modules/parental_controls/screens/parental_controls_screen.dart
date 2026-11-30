@@ -1,30 +1,52 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import '../controllers/parental_controls_controller.dart';
-import '../models/parental_profile.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/utils/self_device_guard.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import '../parental_models.dart';
+import '../parental_provider.dart';
 import 'parental_edit_screen.dart';
 import 'parental_person_screen.dart';
 import 'parental_words.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-bool parentalSay(BuildContext context, ParentalActionResult r) {
-  if (!r.success) {
-    ksSay(
-      context,
-      r.errorReason == null ? r.message : '${r.message} ${r.errorReason}',
-    );
+bool parentalSay(BuildContext context, String? problem) {
+  if (problem != null) ksSay(context, problem);
+  return problem == null;
+}
+
+ParentalNotifier parentalOf(WidgetRef ref) =>
+    ref.read(parentalProvider(ref.read(activeRouterIdProvider)).notifier);
+
+class ParentalTicker {
+  ParentalTicker(this.screen, this.tick);
+
+  final String screen;
+  final VoidCallback tick;
+  Timer? _timer;
+
+  void start(WidgetRef ref) {
+    _timer ??= Timer.periodic(const Duration(seconds: 60), (_) {
+      if (ref.read(visibleProvider).contains(screen)) tick();
+    });
   }
-  return r.success;
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
 }
 
 Future<void> pausePerson(
   BuildContext context,
   WidgetRef ref,
-  ParentalProfile p,
+  KidProfile p,
 ) async {
   final d = await ksSheet<PauseDuration>(context, (c) {
     final ks = c.ks;
@@ -49,24 +71,24 @@ Future<void> pausePerson(
     );
   });
   if (d == null || !context.mounted) return;
-  final r = await ParentalControlsController.instance.pauseProfile(
-    p,
-    d,
-    ref.read(appStateProvider),
-    context: context,
-  );
+  for (final mac in p.macs) {
+    final safe = await confirmNotThisPhone(context, mac: mac);
+    if (!context.mounted) return;
+    if (!safe) {
+      ksSay(context, "That's this phone, so it wasn't paused.");
+      return;
+    }
+  }
+  final r = await parentalOf(ref).pause(p, d);
   if (context.mounted) parentalSay(context, r);
 }
 
 Future<void> resumePerson(
   BuildContext context,
   WidgetRef ref,
-  ParentalProfile p,
+  KidProfile p,
 ) async {
-  final r = await ParentalControlsController.instance.resumeProfile(
-    p,
-    appState: ref.read(appStateProvider),
-  );
+  final r = await parentalOf(ref).resume(p);
   if (context.mounted) parentalSay(context, r);
 }
 
@@ -83,11 +105,11 @@ class ParentalListView extends StatelessWidget {
     this.onActivity,
   });
 
-  final List<ParentalProfile> people;
-  final String Function(ParentalProfile) statusOf;
-  final ValueChanged<ParentalProfile> onOpen;
-  final ValueChanged<ParentalProfile> onPause;
-  final ValueChanged<ParentalProfile> onResume;
+  final List<KidProfile> people;
+  final String Function(KidProfile) statusOf;
+  final ValueChanged<KidProfile> onOpen;
+  final ValueChanged<KidProfile> onPause;
+  final ValueChanged<KidProfile> onResume;
   final VoidCallback onAdd;
   final Set<String> pending;
   final VoidCallback? onActivity;
@@ -117,6 +139,7 @@ class ParentalListView extends StatelessWidget {
         const KsSection('People'),
         for (final p in people)
           KsRow(
+            leading: const Icon(LucideIcons.user),
             title: p.name,
             subtitle: statusOf(p),
             onTap: () => onOpen(p),
@@ -127,8 +150,8 @@ class ParentalListView extends StatelessWidget {
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : !p.isEnabled || !p.hasMacs
-                ? Icon(Icons.chevron_right_rounded, color: ks.mu)
+                : !p.active || !p.hasDevices
+                ? Icon(LucideIcons.chevronRight, color: ks.mu)
                 : TextButton(
                     onPressed: () => isPausedNow(p) ? onResume(p) : onPause(p),
                     child: Text(isPausedNow(p) ? 'Resume' : 'Pause'),
@@ -136,11 +159,12 @@ class ParentalListView extends StatelessWidget {
           ),
         KsRow(
           title: 'Add a person',
-          leading: Icon(Icons.add_rounded, color: ks.mu),
+          leading: Icon(LucideIcons.plus, color: ks.mu),
           onTap: onAdd,
         ),
         if (onActivity != null)
           KsRow(
+            leading: const Icon(LucideIcons.history),
             title: 'Activity',
             subtitle: 'Pauses, bedtimes and changes',
             onTap: onActivity,
@@ -158,40 +182,22 @@ class ParentalControlsScreen extends ConsumerStatefulWidget {
       _ParentalControlsScreenState();
 }
 
-class _ParentalControlsScreenState extends ConsumerState<ParentalControlsScreen>
-    with WidgetsBindingObserver {
-  final _c = ParentalControlsController.instance;
-  bool _loading = true;
+class _ParentalControlsScreenState
+    extends ConsumerState<ParentalControlsScreen> {
+  late final _ticker = ParentalTicker('module:parental', () {
+    if (mounted) setState(() {});
+  });
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _c.store.addListener(_changed);
-    _load();
-  }
-
-  Future<void> _load() async {
-    final app = ref.read(appStateProvider);
-    await _c.loadStore(app);
-    _c.startExpiryTimer(app);
-    if (mounted) setState(() => _loading = false);
+    _ticker.start(ref);
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _c.store.removeListener(_changed);
+    _ticker.stop();
     super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (mounted) _c.handleLifecycleState(state, ref.read(appStateProvider));
-  }
-
-  void _changed() {
-    if (mounted) setState(() {});
   }
 
   void _push(Widget page, {bool dialog = false}) => Navigator.of(context).push(
@@ -200,34 +206,36 @@ class _ParentalControlsScreenState extends ConsumerState<ParentalControlsScreen>
 
   @override
   Widget build(BuildContext context) {
-    final people = _c.store.profiles;
-    return KsPage(
-      title: 'Parental Controls',
-      subtitle: 'Bedtimes, daily limits and site filters per person',
-      onRefresh: _load,
-      children: [
-        if (_loading)
-          const Padding(
-            padding: EdgeInsets.only(top: 48),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else
-          ParentalListView(
-            people: people,
-            statusOf: (p) => personStatus(p, used: minutesUsed(p, _c.store)),
-            pending: {
-              for (final p in people)
-                if (_c.isProfileOperationPending(p.id)) p.id,
-            },
-            onOpen: (p) => _push(ParentalPersonScreen(id: p.id)),
-            onPause: (p) => pausePerson(context, ref, p),
-            onResume: (p) => resumePerson(context, ref, p),
-            onAdd: () => _push(const ParentalEditScreen(), dialog: true),
-            onActivity: _c.store.activityLog.isEmpty
-                ? null
-                : () => _push(const ParentalActivityScreen()),
-          ),
-      ],
+    final id = ref.watch(activeRouterIdProvider);
+    final s = ref.watch(parentalProvider(id));
+    final people = s.people;
+    return VisibleWhile(
+      screen: 'module:parental',
+      child: KsPage(
+        title: 'Parental Controls',
+        subtitle: 'Bedtimes, daily limits and site filters per person',
+        onRefresh: ref.read(parentalProvider(id).notifier).refresh,
+        children: [
+          if (s.loading)
+            const Padding(
+              padding: EdgeInsets.only(top: 48),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else
+            ParentalListView(
+              people: people,
+              statusOf: (p) => personStatus(p, used: s.usedBy(p)),
+              pending: s.pending,
+              onOpen: (p) => _push(ParentalPersonScreen(id: p.id)),
+              onPause: (p) => pausePerson(context, ref, p),
+              onResume: (p) => resumePerson(context, ref, p),
+              onAdd: () => _push(const ParentalEditScreen(), dialog: true),
+              onActivity: s.activity.isEmpty
+                  ? null
+                  : () => _push(const ParentalActivityScreen()),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -238,8 +246,9 @@ class ParentalActivityScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ks = context.ks;
-    final c = ParentalControlsController.instance;
-    final log = c.store.activityLog.reversed.take(200).toList();
+    final log = ref
+        .watch(parentalProvider(ref.watch(activeRouterIdProvider)))
+        .activity;
     String when(DateTime t) {
       final l = t.toLocal();
       final now = DateTime.now();
@@ -263,7 +272,7 @@ class ParentalActivityScreen extends ConsumerWidget {
                 danger: true,
               );
               if (!ok || !context.mounted) return;
-              final r = await c.clearActivityLog(ref.read(appStateProvider));
+              final r = await parentalOf(ref).clearActivity();
               if (!context.mounted) return;
               if (parentalSay(context, r)) Navigator.pop(context);
             },
@@ -276,8 +285,8 @@ class ParentalActivityScreen extends ConsumerWidget {
         else
           for (final e in log)
             KsRow(
-              title: '${e.profileName}: ${eventWords(e.eventType)}',
-              subtitle: when(e.timestamp),
+              title: '${e.ownerName}: ${eventWords(e.kind)}',
+              subtitle: when(e.at),
               chevron: false,
             ),
       ],

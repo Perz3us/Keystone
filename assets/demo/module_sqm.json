@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "e5f6a7b8",
+  "data": {
+    "id": "sqm",
+    "configs": {
+      "sqm": {
+        "eth0": {
+          ".type": "queue",
+          ".name": "eth0",
+          ".anonymous": false,
+          ".index": 0,
+          "enabled": "1",
+          "interface": "eth0",
+          "download": "100000",
+          "upload": "20000",
+          "qdisc": "cake",
+          "script": "piece_of_cake.qos",
+          "linklayer": "none",
+          "overhead": "0",
+          "qdisc_advanced": "0"
+        },
+        "eth1": {
+          ".type": "queue",
+          ".name": "eth1",
+          ".anonymous": false,
+          ".index": 1,
+          "enabled": "0",
+          "interface": "eth1",
+          "download": "50000",
+          "upload": "10000",
+          "qdisc": "fq_codel",
+          "script": "simplest.qos",
+          "linklayer": "none",
+          "overhead": "0",
+          "qdisc_advanced": "0"
+        }
+      }
+    },
+    "status": {
+      "running": ["eth0"],
+      "interfaces": ["br-lan", "eth0", "eth1", "wlan0", "wlan1"]
+    }
+  }
+}

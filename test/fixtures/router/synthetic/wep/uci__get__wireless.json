@@ -1,0 +1,23 @@
+{
+ "values": {
+  "radio0": {
+   ".type": "wifi-device",
+   ".name": "radio0",
+   ".index": 0,
+   ".anonymous": false
+  },
+  "w": {
+   ".type": "wifi-iface",
+   ".name": "w",
+   ".index": 1,
+   ".anonymous": false,
+   "device": "radio0",
+   "ssid": "Old",
+   "encryption": "wep",
+   "key": "1",
+   "key1": "WEPSECRET1",
+   "token": "TOKSECRET",
+   "mode": "ap"
+  }
+ }
+}

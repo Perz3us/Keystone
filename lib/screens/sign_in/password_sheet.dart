@@ -1,12 +1,13 @@
-import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
+// SPDX-License-Identifier: GPL-3.0-or-later
 
-bool looksLikeCapsLock(String typed) {
-  final letters = typed.runes
-      .map(String.fromCharCode)
-      .where((c) => c.toUpperCase() != c.toLowerCase())
-      .toList();
-  return letters.length >= 3 && letters.every((c) => c == c.toUpperCase());
+import 'package:flutter/material.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+bool looksLikeCapsLock(String text) {
+  final letters = text.replaceAll(RegExp('[^A-Za-z]'), '');
+  return letters.length >= 3 && letters == letters.toUpperCase();
 }
 
 Future<void> showPasswordSheet(
@@ -15,31 +16,18 @@ Future<void> showPasswordSheet(
   required Future<bool> Function(String password) onSubmit,
   required VoidCallback onChangeUser,
   required VoidCallback onShowReset,
-}) {
-  final ks = context.ks;
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: false,
-    backgroundColor: ks.sheet,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-    ),
-    builder: (_) => SafeArea(
-      top: false,
-      child: _PasswordSheet(
-        user: user,
-        onSubmit: onSubmit,
-        onChangeUser: onChangeUser,
-        onShowReset: onShowReset,
-      ),
-    ),
-  );
-}
+}) => ksSheet<void>(
+  context,
+  (_) => _PasswordForm(
+    user: user,
+    onSubmit: onSubmit,
+    onChangeUser: onChangeUser,
+    onShowReset: onShowReset,
+  ),
+);
 
-class _PasswordSheet extends StatefulWidget {
-  const _PasswordSheet({
+class _PasswordForm extends StatefulWidget {
+  const _PasswordForm({
     required this.user,
     required this.onSubmit,
     required this.onChangeUser,
@@ -52,21 +40,20 @@ class _PasswordSheet extends StatefulWidget {
   final VoidCallback onShowReset;
 
   @override
-  State<_PasswordSheet> createState() => _PasswordSheetState();
+  State<_PasswordForm> createState() => _PasswordFormState();
 }
 
-class _PasswordSheetState extends State<_PasswordSheet> {
-  final _text = TextEditingController();
-  final _focus = FocusNode();
-  bool _obscure = true;
+class _PasswordFormState extends State<_PasswordForm> {
+  final TextEditingController _text = TextEditingController();
+  final FocusNode _focus = FocusNode();
+  bool _hidden = true;
   bool _busy = false;
-  int _failedTries = 0;
+  int _misses = 0;
 
   @override
   void initState() {
     super.initState();
     _text.addListener(() => setState(() {}));
-    _focus.addListener(() => setState(() {}));
   }
 
   @override
@@ -79,262 +66,175 @@ class _PasswordSheetState extends State<_PasswordSheet> {
   Future<void> _submit() async {
     if (_busy) return;
     setState(() => _busy = true);
-    final ok = await widget.onSubmit(_text.text);
+    final accepted = await widget.onSubmit(_text.text);
     if (!mounted) return;
-    if (ok) {
-      Navigator.of(context).pop();
+    if (accepted) {
+      Navigator.pop(context);
       return;
     }
     setState(() {
       _busy = false;
-      _failedTries++;
+      _misses++;
     });
+    _focus.requestFocus();
   }
+
+  void _leaveThen(VoidCallback next) {
+    Navigator.pop(context);
+    next();
+  }
+
+  InputDecoration _decoration(KeystoneColors ks) {
+    final base = ksInput(context).copyWith(
+      suffixIcon: IconButton(
+        tooltip: _hidden ? 'Show password' : 'Hide password',
+        icon: Icon(_hidden ? LucideIcons.eye : LucideIcons.eyeOff),
+        onPressed: () => setState(() => _hidden = !_hidden),
+      ),
+    );
+    if (_misses == 0) return base;
+    final red = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: ks.bad, width: 2),
+    );
+    return base.copyWith(enabledBorder: red, focusedBorder: red);
+  }
+
+  Widget _link(KeystoneColors ks, String label, VoidCallback onTap) => InkWell(
+    onTap: onTap,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 40, minWidth: 40),
+      child: Align(
+        widthFactor: 1,
+        child: Text(
+          label,
+          style: KeystoneType.secondary(
+            ks.ac,
+          ).copyWith(decoration: TextDecoration.underline),
+        ),
+      ),
+    ),
+  );
+
+  Widget _missNote(KeystoneColors ks) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: "That password didn't work. ",
+                style: TextStyle(color: ks.bad, fontWeight: FontWeight.w500),
+              ),
+              const TextSpan(text: 'What you typed is kept.'),
+            ],
+          ),
+          style: KeystoneType.secondary(ks.tx2),
+        ),
+        if (_misses > 1)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Still stuck? ', style: KeystoneType.secondary(ks.tx2)),
+              _link(
+                ks,
+                'How to reset it',
+                () => _leaveThen(widget.onShowReset),
+              ),
+            ],
+          ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    final wrong = _failedTries > 0;
-    final caps = !wrong && looksLikeCapsLock(_text.text);
-    final border = wrong
-        ? Border.all(color: ks.bad, width: 2)
-        : _focus.hasFocus
-        ? Border.all(color: ks.ac, width: 2)
-        : Border.all(color: ks.line);
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        10,
-        20,
-        18 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
+    return SingleChildScrollView(
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Center(
-            child: Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: ks.line,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Stack(
-            alignment: Alignment.center,
+          Row(
             children: [
-              Text('Router password', style: KeystoneType.sheetTitle(ks.tx)),
-              Align(
-                alignment: Alignment.centerRight,
-                child: IconButton(
-                  tooltip: 'Close',
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: Icon(Icons.close_rounded, color: ks.mu, size: 20),
+              Expanded(
+                child: Text(
+                  'Router password',
+                  style: KeystoneType.sheetTitle(ks.tx),
                 ),
+              ),
+              IconButton(
+                tooltip: 'Close',
+                icon: const Icon(LucideIcons.x),
+                onPressed: () => Navigator.pop(context),
               ),
             ],
           ),
-          if (!wrong) ...[
-            const SizedBox(height: 2),
+          if (_misses == 0)
             Text(
               'The one you use for LuCI in a browser.',
-              textAlign: TextAlign.center,
-              style: KeystoneType.body(ks.mu),
+              style: KeystoneType.secondary(ks.tx2),
             ),
-          ],
-          const SizedBox(height: 16),
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: const Cubic(0.25, 1, 0.5, 1),
-            decoration: BoxDecoration(
-              color: ks.node,
-              borderRadius: BorderRadius.circular(16),
-              border: border,
-            ),
-            padding: const EdgeInsets.only(left: 16, right: 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _text,
-                    focusNode: _focus,
-                    autofocus: true,
-                    obscureText: _obscure,
-                    enableSuggestions: false,
-                    autocorrect: false,
-                    autofillHints: const [AutofillHints.password],
-                    textInputAction: TextInputAction.go,
-                    onSubmitted: (_) => _submit(),
-                    style: KeystoneType.body(ks.tx).copyWith(fontSize: 17),
-                    cursorColor: ks.ac,
-                    decoration: const InputDecoration(
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(vertical: 18),
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: _obscure ? 'Show password' : 'Hide password',
-                  onPressed: () => setState(() => _obscure = !_obscure),
-                  icon: Icon(
-                    _obscure
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
-                    color: ks.mu,
-                    size: 20,
-                  ),
-                ),
-              ],
-            ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _text,
+            focusNode: _focus,
+            autofocus: true,
+            obscureText: _hidden,
+            autocorrect: false,
+            enableSuggestions: false,
+            autofillHints: const [AutofillHints.password],
+            textInputAction: TextInputAction.go,
+            onSubmitted: (_) => _submit(),
+            style: KeystoneType.body(ks.tx),
+            decoration: _decoration(ks),
           ),
-          if (caps)
+          if (_misses == 0 && looksLikeCapsLock(_text.text))
             Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.keyboard_capslock_rounded,
-                    size: 18,
-                    color: ks.warnTx,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Typing in capitals. Is Caps Lock on?',
-                      style: KeystoneType.body(
-                        ks.warnTx,
-                      ).copyWith(fontWeight: FontWeight.w500),
-                    ),
-                  ),
-                ],
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Typing in capitals. Is Caps Lock on?',
+                style: KeystoneType.caption(ks.warnTx),
               ),
             ),
-          if (wrong)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Icon(
-                      Icons.error_outline_rounded,
-                      size: 18,
-                      color: ks.bad,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: "That password didn't work. ",
-                                style: KeystoneType.body(
-                                  ks.bad,
-                                ).copyWith(fontWeight: FontWeight.w500),
-                              ),
-                              TextSpan(
-                                text: 'What you typed is kept.',
-                                style: KeystoneType.body(ks.tx2),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (_failedTries >= 2)
-                          Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                'Still stuck? ',
-                                style: KeystoneType.body(ks.tx2),
-                              ),
-                              TextButton(
-                                onPressed: widget.onShowReset,
-                                style: TextButton.styleFrom(
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: const Size(44, 44),
-                                ),
-                                child: Text(
-                                  'How to reset it',
-                                  style: KeystoneType.bodyStrong(ks.tx)
-                                      .copyWith(
-                                        decoration: TextDecoration.underline,
-                                        decorationColor: ks.line,
-                                      ),
-                                ),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          if (_misses > 0) _missNote(ks),
+          const SizedBox(height: 12),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
             children: [
               Text.rich(
                 TextSpan(
+                  text: 'As ',
                   children: [
-                    TextSpan(text: 'As ', style: KeystoneType.body(ks.mu)),
                     TextSpan(
                       text: widget.user,
-                      style: KeystoneType.body(
-                        ks.tx2,
-                      ).copyWith(fontWeight: FontWeight.w500),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ],
                 ),
+                style: KeystoneType.secondary(ks.tx2),
               ),
-              TextButton(
-                onPressed: widget.onChangeUser,
-                style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
-                child: Text(
-                  'Change',
-                  style: KeystoneType.body(
-                    ks.ac,
-                  ).copyWith(fontWeight: FontWeight.w500),
-                ),
-              ),
+              _link(ks, 'Change', () => _leaveThen(widget.onChangeUser)),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 16),
           SizedBox(
-            height: 50,
+            width: double.infinity,
             child: FilledButton(
-              onPressed: _busy ? null : _submit,
               style: FilledButton.styleFrom(
-                backgroundColor: ks.tx,
-                foregroundColor: ks.bg,
-                disabledBackgroundColor: ks.tint,
-                disabledForegroundColor: ks.tx2,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
+                minimumSize: const Size.fromHeight(50),
               ),
+              onPressed: _busy ? null : _submit,
               child: _busy
-                  ? SizedBox(
+                  ? const SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: ks.tx2,
-                      ),
+                      child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : Text('Sign in', style: KeystoneType.bodyStrong(ks.bg)),
+                  : const Text('Sign in'),
             ),
           ),
         ],

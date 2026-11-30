@@ -16,7 +16,7 @@ void main() {
         expect(
           after.contains('sysauth=') || after.contains("'Cookie'"),
           isFalse,
-          reason: '${f.path}: use HttpClientManager().newHttpClient',
+          reason: '${f.path}: an accept-any client must not send the login',
         );
       }
     }

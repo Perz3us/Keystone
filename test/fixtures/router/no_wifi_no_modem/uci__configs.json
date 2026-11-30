@@ -1,0 +1,8 @@
+{
+ "configs": [
+  "dhcp",
+  "firewall",
+  "network",
+  "system"
+ ]
+}

@@ -1,0 +1,353 @@
+{
+ "file": {
+  "read": {
+   "path": "String",
+   "base64": "Boolean",
+   "ubus_rpc_session": "String"
+  },
+  "write": {
+   "path": "String",
+   "data": "String",
+   "append": "Boolean",
+   "mode": "Integer",
+   "base64": "Boolean",
+   "ubus_rpc_session": "String"
+  },
+  "list": {
+   "path": "String",
+   "ubus_rpc_session": "String"
+  },
+  "lstat": {
+   "path": "String",
+   "ubus_rpc_session": "String"
+  },
+  "stat": {
+   "path": "String",
+   "ubus_rpc_session": "String"
+  },
+  "md5": {
+   "path": "String",
+   "ubus_rpc_session": "String"
+  },
+  "remove": {
+   "path": "String",
+   "ubus_rpc_session": "String"
+  },
+  "exec": {
+   "command": "String",
+   "params": "Array",
+   "env": "Table",
+   "ubus_rpc_session": "String"
+  }
+ },
+ "luci": {
+  "getVersion": {},
+  "getInitList": {
+   "name": "String"
+  },
+  "setInitAction": {
+   "name": "String",
+   "action": "String"
+  },
+  "getUnixtime": {},
+  "setLocaltime": {
+   "localtime": "Integer"
+  },
+  "getTimezones": {},
+  "getLEDs": {},
+  "getUSBDevices": {},
+  "getConntrackHelpers": {},
+  "getFeatures": {},
+  "getSwconfigFeatures": {
+   "switch": "String"
+  },
+  "getSwconfigPortState": {
+   "switch": "String"
+  },
+  "setPassword": {
+   "username": "String",
+   "password": "String"
+  },
+  "getBlockDevices": {},
+  "setBlockDetect": {},
+  "getMountPoints": {},
+  "getRealtimeStats": {
+   "mode": "String",
+   "device": "String"
+  },
+  "getConntrackList": {},
+  "getProcessList": {},
+  "getBuiltinEthernetPorts": {},
+  "getOdhcp6cStats": {},
+  "getCPUBench": {},
+  "getCPUInfo": {},
+  "getCPUUsage": {},
+  "getTempInfo": {},
+  "getOnlineUsers": {},
+  "getETHInfo": {}
+ },
+ "luci-rpc": {
+  "getNetworkDevices": {},
+  "getWirelessDevices": {},
+  "getHostHints": {},
+  "getDUIDHints": {},
+  "getBoardJSON": {},
+  "getDHCPLeases": {
+   "family": "Integer"
+  }
+ },
+ "network.device": {
+  "status": {
+   "name": "String"
+  },
+  "set_alias": {
+   "alias": "Array",
+   "device": "String"
+  },
+  "set_state": {
+   "name": "String",
+   "defer": "Boolean",
+   "auth_status": "Boolean",
+   "auth_vlans": "Array"
+  },
+  "stp_init": {}
+ },
+ "network.interface": {
+  "up": {},
+  "down": {},
+  "renew": {},
+  "status": {},
+  "prepare": {},
+  "dump": {},
+  "add_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "remove_device": {
+   "name": "String",
+   "link-ext": "Boolean",
+   "vlan": "Array"
+  },
+  "notify_proto": {},
+  "remove": {},
+  "set_data": {}
+ },
+ "service": {
+  "set": {
+   "name": "String",
+   "script": "String",
+   "instances": "Table",
+   "triggers": "Array",
+   "validate": "Array",
+   "autostart": "Boolean",
+   "data": "Table"
+  },
+  "add": {
+   "name": "String",
+   "script": "String",
+   "instances": "Table",
+   "triggers": "Array",
+   "validate": "Array",
+   "autostart": "Boolean",
+   "data": "Table"
+  },
+  "list": {
+   "name": "String",
+   "verbose": "Boolean"
+  },
+  "delete": {
+   "name": "String",
+   "instance": "String"
+  },
+  "signal": {
+   "name": "String",
+   "instance": "String",
+   "signal": "Integer"
+  },
+  "update_start": {
+   "name": "String"
+  },
+  "update_complete": {
+   "name": "String"
+  },
+  "event": {
+   "type": "String",
+   "data": "Table"
+  },
+  "validate": {
+   "package": "String",
+   "type": "String",
+   "service": "String"
+  },
+  "get_data": {
+   "name": "String",
+   "instance": "String",
+   "type": "String"
+  },
+  "set_data": {
+   "name": "String",
+   "instance": "String",
+   "data": "Table"
+  },
+  "state": {
+   "spawn": "Boolean",
+   "name": "String"
+  },
+  "watchdog": {
+   "mode": "Integer",
+   "timeout": "Integer",
+   "name": "String",
+   "instance": "String"
+  }
+ },
+ "session": {
+  "create": {
+   "timeout": "Integer"
+  },
+  "list": {
+   "ubus_rpc_session": "String"
+  },
+  "grant": {
+   "ubus_rpc_session": "String",
+   "scope": "String",
+   "objects": "Array"
+  },
+  "revoke": {
+   "ubus_rpc_session": "String",
+   "scope": "String",
+   "objects": "Array"
+  },
+  "access": {
+   "ubus_rpc_session": "String",
+   "scope": "String",
+   "object": "String",
+   "function": "String"
+  },
+  "set": {
+   "ubus_rpc_session": "String",
+   "values": "Table"
+  },
+  "get": {
+   "ubus_rpc_session": "String",
+   "keys": "Array"
+  },
+  "unset": {
+   "ubus_rpc_session": "String",
+   "keys": "Array"
+  },
+  "destroy": {
+   "ubus_rpc_session": "String"
+  },
+  "login": {
+   "username": "String",
+   "password": "String",
+   "timeout": "Integer"
+  }
+ },
+ "system": {
+  "board": {},
+  "info": {},
+  "reboot": {},
+  "watchdog": {
+   "frequency": "Integer",
+   "timeout": "Integer",
+   "magicclose": "Boolean",
+   "stop": "Boolean"
+  },
+  "signal": {
+   "pid": "Integer",
+   "signum": "Integer"
+  },
+  "validate_firmware_image": {
+   "path": "String"
+  },
+  "sysupgrade": {
+   "path": "String",
+   "force": "Boolean",
+   "backup": "String",
+   "prefix": "String",
+   "command": "String",
+   "options": "Table"
+  }
+ },
+ "uci": {
+  "configs": {},
+  "get": {
+   "config": "String",
+   "section": "String",
+   "option": "String",
+   "type": "String",
+   "match": "Table",
+   "ubus_rpc_session": "String"
+  },
+  "state": {
+   "config": "String",
+   "section": "String",
+   "option": "String",
+   "type": "String",
+   "match": "Table",
+   "ubus_rpc_session": "String"
+  },
+  "add": {
+   "config": "String",
+   "type": "String",
+   "name": "String",
+   "values": "Table",
+   "ubus_rpc_session": "String"
+  },
+  "set": {
+   "config": "String",
+   "section": "String",
+   "type": "String",
+   "match": "Table",
+   "values": "Table",
+   "ubus_rpc_session": "String"
+  },
+  "delete": {
+   "config": "String",
+   "section": "String",
+   "type": "String",
+   "match": "Table",
+   "option": "String",
+   "options": "Array",
+   "ubus_rpc_session": "String"
+  },
+  "rename": {
+   "config": "String",
+   "section": "String",
+   "option": "String",
+   "name": "String",
+   "ubus_rpc_session": "String"
+  },
+  "order": {
+   "config": "String",
+   "sections": "Array",
+   "ubus_rpc_session": "String"
+  },
+  "changes": {
+   "config": "String",
+   "ubus_rpc_session": "String"
+  },
+  "revert": {
+   "config": "String",
+   "ubus_rpc_session": "String"
+  },
+  "commit": {
+   "config": "String",
+   "ubus_rpc_session": "String"
+  },
+  "apply": {
+   "rollback": "Boolean",
+   "timeout": "Integer",
+   "ubus_rpc_session": "String"
+  },
+  "confirm": {
+   "ubus_rpc_session": "String"
+  },
+  "rollback": {
+   "ubus_rpc_session": "String"
+  },
+  "reload_config": {}
+ }
+}

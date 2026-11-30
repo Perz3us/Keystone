@@ -1,0 +1,28 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "b4c2d1e0",
+  "data": {
+    "id": "backup",
+    "configs": {},
+    "status": {
+      "board": {
+        "model": "Demo Router",
+        "board_name": "demo,router",
+        "system": "MediaTek MT7621A ver:1 eco:4",
+        "release": {
+          "distribution": "OpenWrt",
+          "version": "23.05.5",
+          "revision": "r24106-10cc5fcd00",
+          "target": "ramips/mt7621",
+          "description": "OpenWrt 23.05.5 r24106-10cc5fcd00"
+        }
+      },
+      "info": {
+        "tmp": {"total": 251904, "free": 131072, "avail": 131072}
+      },
+      "mtd": "dev:    size   erasesize  name\nmtd0: 00040000 00010000 \"Bootloader\"\nmtd1: 00fa0000 00010000 \"firmware\"\n"
+    }
+  }
+}

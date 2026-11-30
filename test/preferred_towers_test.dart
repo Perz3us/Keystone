@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/cellular/preferred_towers.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/modules/noobwrt/cellular/preferred_towers.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
-class _FakeApp extends Fake implements AppState {}
+class _FakeApp extends Fake implements Ubus {}
 
 class _FakeIo implements UciIo {
   final List<String> log = [];

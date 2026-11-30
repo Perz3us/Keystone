@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/datacap/data_plan.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/signal_overview.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/datacap/data_plan_client.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/datacap/data_plan_sheet.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
-import 'package:yet_another_luci_app/screens/home/home_data.dart';
-import 'package:yet_another_luci_app/screens/home/home_status.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/noobwrt/datacap/data_plan.dart';
+import 'package:keystone/modules/noobwrt/modem/signal_overview.dart';
+import 'package:keystone/modules/noobwrt/datacap/data_plan_client.dart';
+import 'package:keystone/modules/noobwrt/datacap/data_plan_sheet.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
+import 'package:keystone/screens/home/home_data.dart';
+import 'package:keystone/screens/home/home_status.dart';
 
 SimPlan plan(
   PlanKind kind, {

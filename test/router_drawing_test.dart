@@ -2,13 +2,13 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/models/router_lights.dart';
-import 'package:yet_another_luci_app/widgets/keystone/aw1000_drawing.dart';
-import 'package:yet_another_luci_app/widgets/keystone/router_drawing.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/screens/router/router_lights.dart';
+import 'package:keystone/widgets/keystone/aw1000_drawing.dart';
+import 'package:keystone/widgets/keystone/router_drawing.dart';
 
 Widget _app(Widget child) => MaterialApp(
-  theme: KeystoneTheme.buildLightTheme(),
+  theme: keystoneLight(),
   home: Center(child: RepaintBoundary(child: child)),
 );
 

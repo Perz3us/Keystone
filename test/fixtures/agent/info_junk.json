@@ -1,0 +1,30 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "api": [1, "2", "n/a", 3.7, true, null],
+    "methods": ["home", 5, true, null],
+    "release": {
+      "version": 7,
+      "revision": null,
+      "target": {},
+      "distribution": []
+    },
+    "board": "n/a",
+    "pkg": "quantum",
+    "firewall": 4,
+    "modem": null,
+    "modems": [
+      { "id": "modem0", "label": "Test cellular modem" },
+      1,
+      "x",
+      null
+    ],
+    "ubus": "not-a-list",
+    "configs": { "network": 1 },
+    "bins": [1, 2.5, "uci", true, null],
+    "subscribe": 1
+  }
+}

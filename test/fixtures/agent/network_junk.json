@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "interfaces": [
+      {
+        "name": "wan",
+        "proto": "dhcp",
+        "up": 1,
+        "device": "eth0.2",
+        "ipv4": ["192.168.10.2", 5, null],
+        "ipv6": "fd00::2",
+        "dns": { "a": 1 },
+        "gateway": null,
+        "uptime": "3600",
+        "rx": 123456789,
+        "tx": "9876543",
+        "wan": 0,
+        "kind": "quantum",
+        "ports": [{ "name": "eth0", "up": 1, "speed": "1000", "duplex": "quantum" }, 1, null]
+      },
+      "not-a-map"
+    ]
+  }
+}

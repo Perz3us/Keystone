@@ -1,0 +1,85 @@
+{
+ "values": {
+  "cfg01e48a": {
+   ".anonymous": true,
+   ".type": "system",
+   ".name": "cfg01e48a",
+   ".index": 0,
+   "hostname": "NoobWRT",
+   "zonename": "Asia/Colombo",
+   "timezone": "<+0530>-5:30",
+   "ttylogin": "0",
+   "log_size": "128",
+   "urandom_seed": "1",
+   "log_proto": "udp",
+   "conloglevel": "6",
+   "cronloglevel": "9"
+  },
+  "ntp": {
+   ".anonymous": false,
+   ".type": "timeserver",
+   ".name": "ntp",
+   ".index": 1,
+   "server": [
+    "ntp.tencent.com",
+    "ntp1.aliyun.com",
+    "ntp.ntsc.ac.cn",
+    "cn.ntp.org.cn"
+   ]
+  },
+  "led_wan": {
+   ".anonymous": false,
+   ".type": "led",
+   ".name": "led_wan",
+   ".index": 2,
+   "name": "WAN",
+   "sysfs": "green:internet",
+   "trigger": "none"
+  },
+  "led_wan_port_link": {
+   ".anonymous": false,
+   ".type": "led",
+   ".name": "led_wan_port_link",
+   ".index": 3,
+   "name": "WAN-PORT-LINK",
+   "sysfs": "90000.mdio-1:1c:green:wan",
+   "trigger": "none"
+  },
+  "led_phone": {
+   ".anonymous": false,
+   ".type": "led",
+   ".name": "led_phone",
+   ".index": 4,
+   "name": "Phone",
+   "sysfs": "green:phone",
+   "trigger": "none"
+  },
+  "led_wifi": {
+   ".anonymous": false,
+   ".type": "led",
+   ".name": "led_wifi",
+   ".index": 5,
+   "name": "Wi-Fi",
+   "sysfs": "green:wifi",
+   "trigger": "none"
+  },
+  "nipq__led9": {
+   ".anonymous": false,
+   ".type": "led",
+   ".name": "nipq__led9",
+   ".index": 6,
+   "name": "4-1_net_indicator",
+   "sysfs": "ipq::led9",
+   "trigger": "none"
+  },
+  "cfg08529b": {
+   ".anonymous": true,
+   ".type": "imm_init",
+   ".name": "cfg08529b",
+   ".index": 7,
+   "lang": "1",
+   "system_chn": "1",
+   "opkg_mirror": "https://mirrors.vsean.net/openwrt"
+  }
+ }
+}

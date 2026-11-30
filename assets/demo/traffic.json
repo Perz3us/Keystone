@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "sources": ["bandix", "keystone.devices"],
+    "wan": {
+      "rx": 1234567890,
+      "tx": 987654321,
+      "period_down": 12345678901,
+      "period_up": 2345678901
+    },
+    "devices": [
+      { "mac": "aa:bb:cc:dd:ee:01", "name": "Test phone", "down": 1200.5, "up": 300.25 },
+      { "mac": "aa:bb:cc:dd:ee:02", "name": "Test tablet", "down": 800.0, "up": 150.5 }
+    ],
+    "period_start": "2026-11-01",
+    "period_end": "2026-11-30"
+  }
+}

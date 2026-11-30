@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import '../models/saved_ssh_command.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import '../saved_commands.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class SavedCommandsSheet extends StatelessWidget {
-  final List<SavedSshCommand> commands;
-  final ValueChanged<SavedSshCommand> onRun;
-  final ValueChanged<SavedSshCommand> onDelete;
+  final List<SavedCommand> commands;
+  final ValueChanged<SavedCommand> onRun;
+  final ValueChanged<SavedCommand> onDelete;
   final VoidCallback? onAdd;
   final VoidCallback? onImport;
 
@@ -23,9 +24,9 @@ class SavedCommandsSheet extends StatelessWidget {
 
   static Future<void> show(
     BuildContext context, {
-    required List<SavedSshCommand> commands,
-    required ValueChanged<SavedSshCommand> onRun,
-    required ValueChanged<SavedSshCommand> onDelete,
+    required List<SavedCommand> commands,
+    required ValueChanged<SavedCommand> onRun,
+    required ValueChanged<SavedCommand> onDelete,
     VoidCallback? onAdd,
     VoidCallback? onImport,
   }) => ksSheet<void>(
@@ -88,7 +89,7 @@ class SavedCommandsSheet extends StatelessWidget {
                     onTap: () => then(() => onRun(c)),
                     trailing: IconButton(
                       tooltip: 'Remove',
-                      icon: Icon(Icons.close_rounded, color: ks.mu),
+                      icon: Icon(LucideIcons.x, color: ks.mu),
                       onPressed: () async {
                         final ok = await ksConfirm(
                           context,
@@ -107,13 +108,13 @@ class SavedCommandsSheet extends StatelessWidget {
         if (onAdd != null)
           KsRow(
             title: 'Save a command',
-            leading: Icon(Icons.add_rounded, color: ks.mu),
+            leading: Icon(LucideIcons.plus, color: ks.mu),
             onTap: () => then(onAdd!),
           ),
         if (onImport != null)
           KsRow(
             title: 'Bring in commands from a file',
-            leading: Icon(Icons.file_download_outlined, color: ks.mu),
+            leading: Icon(LucideIcons.download, color: ks.mu),
             onTap: () => then(onImport!),
           ),
       ],

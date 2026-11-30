@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/screens/more/appearance_view.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/screens/more/appearance_view.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -17,7 +17,7 @@ void main() {
     addTearDown(t.view.reset);
     await t.pumpWidget(
       MaterialApp(
-        theme: KeystoneTheme.buildLightTheme(),
+        theme: keystoneLight(),
         builder: (c, child) => MediaQuery(
           data: MediaQuery.of(
             c,

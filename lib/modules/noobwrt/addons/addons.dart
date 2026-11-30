@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-
-import '../../../services/app_update.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/utils/app_update.dart';
 import '../history/helper_installer.dart';
 import '../history/helper_sheet.dart';
+import '../noob_rpc.dart';
 
 @immutable
 class Addon {
@@ -21,15 +21,17 @@ class Addon {
   final Future<void> Function(BuildContext, HelperInstaller) open;
 }
 
-List<Addon> addonsFor(AppState app) {
-  final alerts = HelperInstaller(app, package: 'keystone-alerts');
-  final devices = HelperInstaller(app, package: 'keystone-devices');
-  final guard = HelperInstaller(app, package: 'keystone-cellguard');
+List<Addon> addonsFor(Ubus bus, {NoobRunner? write}) {
+  HelperInstaller helper([String package = 'keystone-history']) =>
+      HelperInstaller(bus, package: package, write: write);
+  final alerts = helper('keystone-alerts');
+  final devices = helper('keystone-devices');
+  final guard = helper('keystone-cellguard');
   return [
     Addon(
       name: signalHistoryText.name,
       about: 'Signal, line ping and data over time',
-      helper: HelperInstaller(app),
+      helper: helper(),
       open: (c, h) => showHelperSheet(
         c,
         h,
@@ -110,11 +112,10 @@ void noteAddons(String? routerId, Iterable<AddonStatus> all) {
 
 String? _checked;
 
-Future<void> checkAddons(AppState app, {List<Addon>? addons}) async {
-  final id = app.selectedRouter?.id;
-  if (id == null || id == _checked || app.reviewerModeEnabled) return;
+Future<void> checkAddons(String? id, Ubus bus, {List<Addon>? addons}) async {
+  if (id == null || id == _checked) return;
   _checked = id;
   noteAddons(id, [
-    for (final a in addons ?? addonsFor(app)) await addonStatus(a.helper),
+    for (final a in addons ?? addonsFor(bus)) await addonStatus(a.helper),
   ]);
 }

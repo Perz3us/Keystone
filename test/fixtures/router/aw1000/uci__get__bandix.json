@@ -1,0 +1,52 @@
+{
+ "values": {
+  "general": {
+   ".anonymous": false,
+   ".type": "bandix",
+   ".name": "general",
+   ".index": 0,
+   "iface": "br-lan",
+   "host": "127.0.0.1",
+   "port": "8686",
+   "data_dir": "/usr/share/bandix",
+   "language": "auto",
+   "theme": "auto",
+   "log_level": "info",
+   "tc_order": "default",
+   "tc_backend": "auto"
+  },
+  "traffic": {
+   ".anonymous": false,
+   ".type": "bandix",
+   ".name": "traffic",
+   ".index": 1,
+   "enabled": "1",
+   "speed_unit": "bytes",
+   "offline_timeout": "120",
+   "traffic_realtime_window": "600",
+   "traffic_flush_interval": "600",
+   "traffic_enable_storage": "1",
+   "traffic_exclude_iface_device": "0",
+   "traffic_neighbor_flush_enable": "0",
+   "traffic_neighbor_flush_interval": "600"
+  },
+  "connections": {
+   ".anonymous": false,
+   ".type": "bandix",
+   ".name": "connections",
+   ".index": 2,
+   "enabled": "1",
+   "geoip_dir": "/usr/share/bandix-geoip"
+  },
+  "dns": {
+   ".anonymous": false,
+   ".type": "bandix",
+   ".name": "dns",
+   ".index": 3,
+   "enabled": "0",
+   "dns_max_records": "10000",
+   "dns_enable_storage": "0",
+   "dns_flush_interval": "900"
+  }
+ }
+}

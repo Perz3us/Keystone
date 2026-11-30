@@ -1,301 +1,201 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import '../controllers/adguard_controller.dart';
-import '../models/adguard_models.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/adguard_home/agh_providers.dart';
+import 'package:keystone/modules/adguard_home/data/adguard_profile.dart';
+import 'package:keystone/modules/adguard_home/data/agh_api.dart';
+import 'package:keystone/modules/adguard_home/widgets/adguard_credentials_dialog.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-class AdGuardProfileDialog extends StatefulWidget {
-  final AdGuardController controller;
-  final AdGuardInstanceProfile? initialProfile;
+typedef _Address = ({String host, int? port, bool? https});
 
-  const AdGuardProfileDialog({
-    super.key,
-    required this.controller,
-    this.initialProfile,
-  });
+_Address _clean(String input) {
+  var text = input.trim();
+  bool? https;
+  if (text.startsWith('https://')) {
+    https = true;
+    text = text.substring(8);
+  } else if (text.startsWith('http://')) {
+    https = false;
+    text = text.substring(7);
+  }
+  final slash = text.indexOf('/');
+  if (slash != -1) text = text.substring(0, slash);
+  text = text.trim();
+  int? portIn(String digits) {
+    final number = int.tryParse(digits);
+    return number != null && number >= 1 && number <= 65535 ? number : null;
+  }
 
-  static Future<AdGuardInstanceProfile?> show(
-    BuildContext context, {
-    required AdGuardController controller,
-    AdGuardInstanceProfile? initialProfile,
-  }) {
-    return ksFormRoute<AdGuardInstanceProfile>(
-      context,
-      AdGuardProfileDialog(
-        controller: controller,
-        initialProfile: initialProfile,
-      ),
+  final close = text.indexOf(']');
+  if (text.startsWith('[') && close != -1) {
+    final rest = text.substring(close + 1);
+    return (
+      host: text.substring(1, close).trim(),
+      port: rest.startsWith(':') ? portIn(rest.substring(1)) : null,
+      https: https,
     );
   }
-
-  @override
-  State<AdGuardProfileDialog> createState() => _AdGuardProfileDialogState();
+  final colon = text.indexOf(':');
+  final port = ':'.allMatches(text).length == 1
+      ? portIn(text.substring(colon + 1))
+      : null;
+  return (
+    host: (port == null ? text : text.substring(0, colon)).trim(),
+    port: port,
+    https: https,
+  );
 }
 
-class _AdGuardProfileDialogState extends State<AdGuardProfileDialog> {
-  final _formKey = GlobalKey<FormState>();
+bool _validHost(String host) {
+  if (host.isEmpty) return false;
+  if (RegExp(r'^(\d{1,3}\.){3}\d{1,3}$').hasMatch(host)) {
+    return host.split('.').every((part) => int.parse(part) <= 255);
+  }
+  final bare = host.replaceAll('[', '').replaceAll(']', '');
+  if (bare.contains(':')) return RegExp(r'^[0-9a-fA-F:]+$').hasMatch(bare);
+  return RegExp(
+    r'^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$',
+  ).hasMatch(host);
+}
 
-  late final TextEditingController _nameController;
-  late final TextEditingController _hostController;
-  late final TextEditingController _portController;
-  late final TextEditingController _usernameController;
-  late final TextEditingController _passwordController;
+class AdGuardProfileDialog extends ConsumerStatefulWidget {
+  const AdGuardProfileDialog({super.key, this.profile});
 
-  bool _useHttps = false;
-  bool _obscurePassword = true;
-  bool _isTesting = false;
-  bool _isSaving = false;
-  bool _testCredsProvided = false;
-  AdGuardConnectionStatus? _testStatus;
-  String? _testMessage;
+  final AghServer? profile;
+
+  static Future<AghServer?> show(BuildContext context, {AghServer? profile}) =>
+      ksFormRoute<AghServer>(context, AdGuardProfileDialog(profile: profile));
 
   @override
-  void initState() {
-    super.initState();
-    final p = widget.initialProfile;
-    _nameController = TextEditingController(text: p?.name ?? '');
-    _hostController = TextEditingController(text: p?.host ?? '');
-    _portController = TextEditingController(text: '${p?.port ?? 3000}');
-    _usernameController = TextEditingController();
-    _passwordController = TextEditingController();
-    _useHttps = p?.useHttps ?? false;
-  }
+  ConsumerState<AdGuardProfileDialog> createState() => _ProfileFormState();
+}
+
+class _ProfileFormState extends ConsumerState<AdGuardProfileDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _name = TextEditingController(text: widget.profile?.label);
+  late final _host = TextEditingController(text: widget.profile?.address);
+  late final _port = TextEditingController(
+    text: '${widget.profile?.port ?? 3000}',
+  );
+  final _user = TextEditingController();
+  final _pass = TextEditingController();
+  late bool _https = widget.profile?.secure ?? false;
+  bool _hidden = true;
+  bool _checking = false;
+  bool _saving = false;
+  AghCheck? _result;
+  bool _typedSignIn = false;
 
   @override
   void dispose() {
-    _nameController.dispose();
-    _hostController.dispose();
-    _portController.dispose();
-    _usernameController.dispose();
-    _passwordController.dispose();
+    _name.dispose();
+    _host.dispose();
+    _port.dispose();
+    _user.dispose();
+    _pass.dispose();
     super.dispose();
   }
 
-  static ({String host, int? port, bool? useHttps}) sanitizeHostInput(
-    String input,
-  ) {
-    var raw = input.trim();
-    bool? useHttps;
-    if (raw.startsWith('https://')) {
-      useHttps = true;
-      raw = raw.substring(8);
-    } else if (raw.startsWith('http://')) {
-      useHttps = false;
-      raw = raw.substring(7);
-    }
-
-    final slashIdx = raw.indexOf('/');
-    if (slashIdx != -1) {
-      raw = raw.substring(0, slashIdx);
-    }
-    raw = raw.trim();
-
-    int? port;
-    String host = raw;
-
-    if (raw.startsWith('[')) {
-      final closeBracket = raw.indexOf(']');
-      if (closeBracket != -1) {
-        final inside = raw.substring(1, closeBracket);
-        final after = raw.substring(closeBracket + 1);
-        host = inside;
-        if (after.startsWith(':')) {
-          final p = int.tryParse(after.substring(1));
-          if (p != null && p > 0 && p <= 65535) {
-            port = p;
-          }
-        }
-      }
-    } else if (raw.contains(':')) {
-      final parts = raw.split(':');
-      if (parts.length == 2) {
-        final p = int.tryParse(parts[1]);
-        if (p != null && p > 0 && p <= 65535) {
-          host = parts[0];
-          port = p;
-        }
-      }
-    }
-
-    return (host: host.trim(), port: port, useHttps: useHttps);
+  AghCreds? get _creds {
+    final user = _user.text.trim();
+    return user.isEmpty && _pass.text.isEmpty
+        ? null
+        : AghCreds(user, _pass.text);
   }
 
-  static bool isValidHost(String host) {
-    if (host.isEmpty) return false;
-    final ipv4Regex = RegExp(r'^(\d{1,3}\.){3}\d{1,3}$');
-    if (ipv4Regex.hasMatch(host)) {
-      final octets = host.split('.').map(int.tryParse);
-      return octets.every((o) => o != null && o >= 0 && o <= 255);
-    }
-    final cleanIpv6 = host.replaceAll('[', '').replaceAll(']', '');
-    if (cleanIpv6.contains(':')) {
-      final ipv6Regex = RegExp(r'^[0-9a-fA-F:]+$');
-      return ipv6Regex.hasMatch(cleanIpv6);
-    }
-    final hostnameRegex = RegExp(
-      r'^([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$',
-    );
-    return hostnameRegex.hasMatch(host);
+  bool _prepare() {
+    final address = _clean(_host.text);
+    _host.text = address.host;
+    if (address.port != null) _port.text = '${address.port}';
+    if (address.https != null) setState(() => _https = address.https!);
+    return _form.currentState!.validate();
   }
 
-  Future<void> _runConnectionTest() async {
-    final parsed = sanitizeHostInput(_hostController.text);
-    if (parsed.port != null) {
-      _portController.text = '${parsed.port}';
-    }
-    if (parsed.useHttps != null) {
-      setState(() {
-        _useHttps = parsed.useHttps!;
-      });
-    }
-    _hostController.text = parsed.host;
+  AghServer get _profile => AghServer.remote(
+    id: widget.profile?.id,
+    label: _name.text.trim(),
+    address: _host.text.trim(),
+    port: int.parse(_port.text.trim()),
+    secure: _https,
+  );
 
-    if (!_formKey.currentState!.validate()) return;
-
-    final host = _hostController.text.trim();
-    final port = int.tryParse(_portController.text.trim()) ?? 3000;
-    final username = _usernameController.text.trim();
-    final password = _passwordController.text;
-
+  Future<void> _check() async {
+    if (!_prepare()) return;
+    final creds = _creds;
     setState(() {
-      _isTesting = true;
-      _testStatus = null;
-      _testMessage = null;
+      _checking = true;
+      _result = null;
     });
-
+    AghCheck result;
     try {
-      final status = await widget.controller.testProfileConnection(
-        host: host,
-        port: port,
-        useHttps: _useHttps,
-        username: username.isNotEmpty ? username : null,
-        password: password.isNotEmpty ? password : null,
-      );
-
-      if (!mounted) return;
-
-      final hasCreds = username.isNotEmpty || password.isNotEmpty;
-      _testCredsProvided = hasCreds;
-
-      setState(() {
-        _isTesting = false;
-        _testStatus = status;
-        switch (status) {
-          case AdGuardConnectionStatus.authenticated:
-            _testMessage = 'It answers, and the sign-in works.';
-            break;
-          case AdGuardConnectionStatus.authRequired:
-            _testMessage = hasCreds
-                ? 'Authentication failed. Invalid username or password.'
-                : 'It needs a name and password.';
-            break;
-          case AdGuardConnectionStatus.apiUnreachable:
-            _testMessage =
-                'No answer. Check the address, the port and that the device is on.';
-            break;
-          case AdGuardConnectionStatus.invalidEndpoint:
-            _testMessage =
-                'Something answers there, but it isn\'t AdGuard Home.';
-            break;
-          default:
-            _testMessage = 'The check didn\'t work. Try again.';
-            break;
-        }
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isTesting = false;
-        _testStatus = AdGuardConnectionStatus.apiUnreachable;
-        _testMessage = 'The check didn\'t work. Try again.';
-      });
+      result = await ref
+          .read(aghProfilesProvider(ref.read(activeRouterIdProvider)).notifier)
+          .testConnection(_profile, creds: creds);
+    } catch (_) {
+      result = AghCheck.failed;
     }
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _result = result;
+      _typedSignIn = creds != null;
+    });
   }
 
   Future<void> _save() async {
-    final parsed = sanitizeHostInput(_hostController.text);
-    if (parsed.port != null) {
-      _portController.text = '${parsed.port}';
-    }
-    if (parsed.useHttps != null) {
-      setState(() {
-        _useHttps = parsed.useHttps!;
-      });
-    }
-    _hostController.text = parsed.host;
-
-    if (!_formKey.currentState!.validate()) return;
-
-    final name = _nameController.text.trim();
-    final host = _hostController.text.trim();
-    final port = int.tryParse(_portController.text.trim()) ?? 3000;
-    final username = _usernameController.text.trim();
-    final password = _passwordController.text;
-
-    setState(() {
-      _isSaving = true;
-    });
-
+    if (!_prepare()) return;
+    setState(() => _saving = true);
+    final profile = _profile;
     try {
-      final profileId =
-          widget.initialProfile?.id ??
-          'ext_${DateTime.now().millisecondsSinceEpoch}';
-      final profile = AdGuardInstanceProfile.external(
-        id: profileId,
-        name: name,
-        host: host,
-        port: port,
-        useHttps: _useHttps,
-      );
-
-      if (widget.initialProfile != null) {
-        await widget.controller.updateProfile(
-          profile,
-          username: username.isNotEmpty ? username : null,
-          password: password.isNotEmpty ? password : null,
-        );
-      } else {
-        await widget.controller.addExternalProfile(
-          profile,
-          username: username.isNotEmpty ? username : null,
-          password: password.isNotEmpty ? password : null,
-        );
-      }
-
-      if (mounted) {
-        Navigator.of(context).pop(profile);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isSaving = false;
-        });
-        ksSay(context, 'Couldn\'t save it. Try again.');
-      }
+      await ref
+          .read(aghProfilesProvider(ref.read(activeRouterIdProvider)).notifier)
+          .save(profile, creds: _creds);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ksSay(context, "Couldn't save it. Try again.");
+      return;
     }
+    if (mounted) Navigator.of(context).pop(profile);
   }
+
+  String _said(AghCheck result) => switch (result) {
+    AghCheck.works => 'It answers, and the sign-in works.',
+    AghCheck.auth =>
+      _typedSignIn
+          ? 'The sign-in was refused. Check the username and password.'
+          : 'It needs a name and password.',
+    AghCheck.unreachable =>
+      'No answer. Check the address, the port and that the device is on.',
+    AghCheck.notAdGuard =>
+      "Something answers there, but it isn't AdGuard Home.",
+    AghCheck.failed => "The check didn't work. Try again.",
+  };
 
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    final ok = _testStatus == AdGuardConnectionStatus.authenticated;
+    final result = _result;
+    final works = result == AghCheck.works;
     return KsFormPage(
-      title: widget.initialProfile != null
-          ? 'Edit this AdGuard Home'
-          : 'AdGuard Home on another device',
+      title: widget.profile == null
+          ? 'AdGuard Home on another device'
+          : 'Edit this AdGuard Home',
       subtitle: 'For one that runs on a Raspberry Pi, a NAS or a computer',
       action: 'Save',
       actionKey: const Key('agh_save_profile_button'),
-      busy: _isSaving,
-      onAction: _isTesting ? null : _save,
-      formKey: _formKey,
+      busy: _saving,
+      onAction: _checking ? null : _save,
+      formKey: _form,
       children: [
         KsField(
           key: const Key('agh_profile_name_field'),
           label: 'Name',
-          controller: _nameController,
+          controller: _name,
           hint: 'Raspberry Pi',
           validator: (v) =>
               v == null || v.trim().isEmpty ? 'Please enter a name' : null,
@@ -303,21 +203,21 @@ class _AdGuardProfileDialogState extends State<AdGuardProfileDialog> {
         KsField(
           key: const Key('agh_profile_host_field'),
           label: 'Address',
-          controller: _hostController,
+          controller: _host,
           hint: '192.168.1.129',
           keyboardType: TextInputType.url,
           validator: (v) {
-            if (v == null || v.trim().isEmpty) return 'Host is required';
-            if (!isValidHost(sanitizeHostInput(v).host)) {
-              return 'Enter a valid IP address or hostname';
-            }
-            return null;
+            final host = v?.trim() ?? '';
+            if (host.isEmpty) return 'Host is required';
+            return _validHost(host)
+                ? null
+                : 'Enter a valid IP address or hostname';
           },
         ),
         KsField(
           key: const Key('agh_profile_port_field'),
           label: 'Port',
-          controller: _portController,
+          controller: _port,
           hint: '3000',
           keyboardType: TextInputType.number,
           validator: (v) {
@@ -331,50 +231,43 @@ class _AdGuardProfileDialogState extends State<AdGuardProfileDialog> {
         KsSwitchRow(
           key: const Key('agh_profile_https_switch'),
           title: 'Use HTTPS',
-          value: _useHttps,
-          onChanged: (v) => setState(() => _useHttps = v),
+          value: _https,
+          onChanged: (on) => setState(() => _https = on),
         ),
         const KsSection('Sign-in, if it has one'),
         KsField(
           key: const Key('agh_profile_username_field'),
           label: 'Name',
-          controller: _usernameController,
+          controller: _user,
         ),
         KsField(
           key: const Key('agh_profile_password_field'),
           label: 'Password',
-          controller: _passwordController,
-          obscure: _obscurePassword,
-          suffix: IconButton(
-            tooltip: _obscurePassword ? 'Show password' : 'Hide password',
-            icon: Icon(
-              _obscurePassword
-                  ? Icons.visibility_outlined
-                  : Icons.visibility_off_outlined,
-              color: ks.mu,
-            ),
-            onPressed: () =>
-                setState(() => _obscurePassword = !_obscurePassword),
+          controller: _pass,
+          obscure: _hidden,
+          suffix: PasswordToggle(
+            hidden: _hidden,
+            onTap: () => setState(() => _hidden = !_hidden),
           ),
         ),
         const SizedBox(height: 16),
         OutlinedButton(
           key: const Key('agh_test_connection_button'),
-          onPressed: _isTesting ? null : _runConnectionTest,
-          child: Text(_isTesting ? 'Checking…' : 'Check it works'),
+          onPressed: _checking ? null : _check,
+          child: Text(_checking ? 'Checking…' : 'Check it works'),
         ),
-        if (_testStatus != null && _testMessage != null)
+        if (result != null)
           Padding(
             key: const Key('agh_test_status_indicator'),
             padding: const EdgeInsets.only(top: 12),
             child: Row(
               children: [
-                KsDot(ok ? ks.ok : (_testCredsProvided ? ks.bad : ks.warn)),
+                KsDot(works ? ks.ok : (_typedSignIn ? ks.bad : ks.warn)),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    _testMessage!,
-                    style: KeystoneType.secondary(ok ? ks.tx2 : ks.warnTx),
+                    _said(result),
+                    style: KeystoneType.secondary(works ? ks.tx2 : ks.warnTx),
                   ),
                 ),
               ],

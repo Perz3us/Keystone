@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/design/keystone_theme.dart';
 
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
 
   test('colour tokens match the design', () {
     expect(KeystoneColors.light.bg, const Color(0xFFF5F7F9));
-    expect(KeystoneColors.dark.bg, const Color(0xFF0A0D12));
+    expect(KeystoneColors.dark.bg, const Color(0xFF0B0E13));
     expect(KeystoneColors.light.ac, const Color(0xFF276ED2));
     expect(KeystoneColors.dark.bad, const Color(0xFFF2716A));
   });
@@ -26,7 +26,7 @@ void main() {
     KeystoneColors? dark;
     await tester.pumpWidget(
       MaterialApp(
-        theme: KeystoneTheme.buildLightTheme(),
+        theme: keystoneLight(),
         home: Builder(
           builder: (c) {
             light = Theme.of(c).extension<KeystoneColors>();
@@ -37,7 +37,7 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
-        theme: KeystoneTheme.buildDarkTheme(),
+        theme: keystoneDark(),
         home: Builder(
           builder: (c) {
             dark = Theme.of(c).extension<KeystoneColors>();

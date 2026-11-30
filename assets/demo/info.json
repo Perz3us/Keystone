@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "api": [1],
+    "methods": ["home", "devices", "wifi"],
+    "release": {
+      "version": "1.2.3",
+      "revision": "r12345",
+      "target": "ath79/generic",
+      "distribution": "OpenWrt"
+    },
+    "board": {
+      "model": "Test Router A1",
+      "name": "Test Router",
+      "hostname": "test-router",
+      "kernel": "6.6.42"
+    },
+    "pkg": "opkg",
+    "firewall": "fw4",
+    "modem": "5gmodem",
+    "modems": [
+      { "id": "modem0", "label": "Test cellular modem" },
+      { "id": "modem1", "label": "Test spare modem" }
+    ],
+    "ubus": ["uci", "network", "system"],
+    "configs": ["network", "firewall", "dhcp"],
+    "bins": ["ip", "uci", "ubus"],
+    "subscribe": true
+  }
+}

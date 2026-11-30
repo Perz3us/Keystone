@@ -2,20 +2,22 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:yet_another_luci_app/background/alerts_store.dart';
-import 'package:yet_another_luci_app/background/background_check.dart';
-import 'package:yet_another_luci_app/background/notifier.dart' as notes;
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/services/secure_storage_service.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/background/alerts_store.dart';
+import 'package:keystone/background/background_check.dart';
+import 'package:keystone/background/notifier.dart' as notes;
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/core/routers/secure_kv.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
 import '../history/helper_installer.dart';
 import '../noob_rpc.dart';
 import 'alert_models.dart';
 import 'alert_settings_screen.dart';
 import 'alerts_client.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class AlertsPhone {
   const AlertsPhone({
@@ -40,17 +42,23 @@ class AlertsPhone {
   final Future<bool> Function() askForNotifications;
   final Future<void> Function() openNotificationSettings;
 
-  static Future<AlertsPhone> of(AppState app) async {
+  static Future<AlertsPhone> of(String routerId) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
-    final secure = SecureStorageService();
-    final id = app.selectedRouter?.id ?? '';
+    final secure = SecureKeyValueStore();
+    final id = routerId;
     final bg = BackgroundPrefs(prefs);
     return AlertsPhone(
       store: AlertsStore(prefs),
       routerId: id,
-      readKey: () => secure.readValue(alertsKeyName(id)),
-      writeKey: (k) => secure.writeValue(alertsKeyName(id), k),
+      readKey: () async {
+        try {
+          return await secure.read(alertsKeyName(id));
+        } catch (_) {
+          return null;
+        }
+      },
+      writeKey: (k) => secure.write(alertsKeyName(id), k),
       interval: () async => bg.interval,
       setInterval: (d) async {
         await bg.setInterval(d);
@@ -71,15 +79,24 @@ class AlertsPhone {
   }
 }
 
-Future<void> openAlerts(BuildContext context, AppState app) async {
-  final phone = await AlertsPhone.of(app);
+Future<void> openAlerts(BuildContext context, Object? legacy) async {
+  final container = ProviderScope.containerOf(context);
+  final phone = await AlertsPhone.of(
+    container.read(activeRouterIdProvider) ?? '',
+  );
   if (!context.mounted) return;
+  final bus = noobBusFor(container);
+  final write = container.read(writeQueueProvider).run;
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => AlertsScreen(
-        client: AlertsClient.of(app),
+        client: AlertsClient.of(bus, write: write),
         phone: phone,
-        install: HelperInstaller(app, package: 'keystone-alerts').install,
+        install: HelperInstaller(
+          bus,
+          package: 'keystone-alerts',
+          write: write,
+        ).install,
       ),
     ),
   );
@@ -194,7 +211,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
           IconButton(
             tooltip: 'Alert settings',
             onPressed: _settings,
-            icon: Icon(Icons.tune_rounded, color: ks.mu),
+            icon: Icon(LucideIcons.slidersHorizontal, color: ks.mu),
           ),
       ],
       children: [
@@ -258,8 +275,18 @@ String clockWords(
   if (day == today) return time;
   if (day == today.subtract(const Duration(days: 1))) return 'Yesterday $time';
   const m = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
   return '${t.day} ${m[t.month - 1]} $time';
 }

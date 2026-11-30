@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:yet_another_luci_app/background/alerts_store.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alert_models.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alert_settings_screen.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alerts_client.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alerts_screen.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/datacap/data_plan_client.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/datacap/data_plan_sheet.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/slow/slow_checks.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/slow/slow_screen.dart';
-import 'package:yet_another_luci_app/modules/services_system/screens/restart_sheet.dart';
-import 'package:yet_another_luci_app/screens/wifi/channel_check_screen.dart';
+import 'package:keystone/background/alerts_store.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/modules/noobwrt/alerts/alert_models.dart';
+import 'package:keystone/modules/noobwrt/alerts/alert_settings_screen.dart';
+import 'package:keystone/modules/noobwrt/alerts/alerts_client.dart';
+import 'package:keystone/modules/noobwrt/alerts/alerts_screen.dart';
+import 'package:keystone/modules/noobwrt/datacap/data_plan_client.dart';
+import 'package:keystone/modules/noobwrt/datacap/data_plan_sheet.dart';
+import 'package:keystone/modules/noobwrt/slow/slow_checks.dart';
+import 'package:keystone/modules/noobwrt/slow/slow_screen.dart';
+import 'package:keystone/modules/services_system/screens/restart_sheet.dart';
+import 'package:keystone/screens/wifi/channel_check_screen.dart';
 
 void main() {
   late AlertsPhone phone;
@@ -96,9 +96,7 @@ void main() {
         addTearDown(t.view.reset);
         await t.pumpWidget(
           MaterialApp(
-            theme: dark
-                ? KeystoneTheme.buildDarkTheme()
-                : KeystoneTheme.buildLightTheme(),
+            theme: dark ? keystoneDark() : keystoneLight(),
             builder: (c, child) => MediaQuery(
               data: MediaQuery.of(
                 c,

@@ -3,7 +3,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/utils/router_support.dart';
+import 'package:keystone/utils/router_support.dart';
 
 void main() {
   test('OpenWrt board reply is supported', () {

@@ -3,25 +3,25 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:yet_another_luci_app/background/alerts_feed.dart';
-import 'package:yet_another_luci_app/background/alerts_store.dart';
-import 'package:yet_another_luci_app/background/background_check.dart';
-import 'package:yet_another_luci_app/background/widget_data.dart';
-import 'package:yet_another_luci_app/background/widget_lines.dart';
-import 'package:yet_another_luci_app/models/router.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alert_models.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/alerts/alert_notify_plan.dart';
+import 'package:keystone/background/alerts_feed.dart';
+import 'package:keystone/background/alerts_store.dart';
+import 'package:keystone/background/background_check.dart';
+import 'package:keystone/background/widget_data.dart';
+import 'package:keystone/background/widget_lines.dart';
+import 'package:keystone/core/routers/router_store.dart';
+import 'package:keystone/modules/noobwrt/alerts/alert_models.dart';
+import 'package:keystone/modules/noobwrt/alerts/alert_notify_plan.dart';
 
 const key = '00112233445566778899aabbccddeeff';
 
 String sha(String s) => sha256.convert(utf8.encode(s)).toString();
 
-Router router(String id) => Router(
+RouterTarget router(String id) => RouterTarget(
   id: id,
-  ipAddress: '192.168.1.1',
+  host: '192.168.1.1',
   username: 'root',
   password: 'secret',
-  useHttps: false,
+  https: false,
   name: id,
 );
 

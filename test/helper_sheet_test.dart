@@ -4,16 +4,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/helper_installer.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/helper_sheet.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/history_data.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/history_screen.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/noobwrt/history/helper_installer.dart';
+import 'package:keystone/modules/noobwrt/history/helper_sheet.dart';
+import 'package:keystone/modules/noobwrt/history/history_data.dart';
+import 'package:keystone/modules/noobwrt/history/history_screen.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
 
-class _FakeApp extends Fake implements AppState {}
+import 'noobwrt/noob_fakes.dart';
 
 class _Installer extends Fake implements HelperInstaller {
   _Installer({
@@ -119,7 +118,7 @@ Future<void> _open(
 }) async {
   await t.pumpWidget(
     MaterialApp(
-      theme: KeystoneTheme.buildLightTheme(),
+      theme: keystoneLight(),
       home: Scaffold(
         body: Builder(
           builder: (c) => TextButton(
@@ -394,7 +393,7 @@ void main() {
     Future<void> pump(WidgetTester t, _Installer h) async {
       await t.pumpWidget(
         MaterialApp(
-          theme: KeystoneTheme.buildLightTheme(),
+          theme: keystoneLight(),
           home: HistoryScreen(load: (_, _) async => null, helper: h),
         ),
       );
@@ -425,13 +424,14 @@ void main() {
       bool settle = true,
     }) async {
       await t.pumpWidget(
-        MaterialApp(
-          theme: KeystoneTheme.buildLightTheme(),
-          home: Scaffold(
-            body: HistoryRow(
-              app: _FakeApp(),
-              sources: sources,
-              helper: helper ?? _Installer(),
+        noobScope(
+          child: MaterialApp(
+            theme: keystoneLight(),
+            home: Scaffold(
+              body: HistoryRow(
+                sources: sources,
+                helper: helper ?? _Installer(),
+              ),
             ),
           ),
         ),
@@ -503,9 +503,11 @@ void main() {
 
     testWidgets('has the subtitle', (t) async {
       await t.pumpWidget(
-        MaterialApp(
-          theme: KeystoneTheme.buildLightTheme(),
-          home: Scaffold(body: HistoryRow(app: _FakeApp())),
+        noobScope(
+          child: MaterialApp(
+            theme: keystoneLight(),
+            home: const Scaffold(body: HistoryRow()),
+          ),
         ),
       );
       expect(find.text('Signal, line ping and data over time'), findsOneWidget);

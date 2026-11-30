@@ -1,0 +1,47 @@
+{
+ "cell_info": [
+  {
+   "class": "Cell Information",
+   "type": "plain_text",
+   "Network Mode": "NR5G-SA",
+   "Band": "NR5G BAND 78",
+   "EARFCN": "633984",
+   "PCI": "101",
+   "Bandwidth": "100 MHz",
+   "RSRP": "-95 dBm",
+   "RSRQ": "-11 dB",
+   "SINR": "12.5dB",
+   "RSSI": "-70 dBm"
+  },
+  {
+   "class": "Base Information",
+   "key": "SIM Status",
+   "value": "READY"
+  },
+  {
+   "class": "Base Information",
+   "key": "ISP",
+   "value": "Test Mobile"
+  },
+  {
+   "class": "Base Information",
+   "key": "Temperature",
+   "value": "39 &deg;C"
+  },
+  {
+   "class": "Base Information",
+   "key": "Connect Time",
+   "value": "0d, 05:16:26"
+  },
+  {
+   "class": "Base Information",
+   "key": "Model",
+   "value": "RM520N-GL"
+  },
+  {
+   "class": "Base Information",
+   "key": "IMEI",
+   "value": "350000000000009"
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+{
+ "firewall": true,
+ "opkg": true,
+ "swconfig": true,
+ "ipv6": true,
+ "dnsmasq": true,
+ "odhcpd": true,
+ "offloading": false,
+ "zram": false
+}

@@ -1,0 +1,4 @@
+{
+ "code": 0,
+ "stdout": "{\"modem\": {\"generic\": {\"model\": \"EM7565\", \"revision\": \"SWI9X50C\", \"access-technologies\": [\"lte\"], \"signal-quality\": {\"value\": \"75\", \"recent\": \"yes\"}, \"state\": \"connected\"}, \"3gpp\": {\"imei\": \"350000000000008\", \"operator-code\": \"41302\", \"operator-name\": \"Test Mobile\", \"registration-state\": \"home\"}}}"
+}

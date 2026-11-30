@@ -1,18 +1,20 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/models/router_lights.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/datacap/data_plan.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_metrics.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/signal_overview.dart';
-import 'package:yet_another_luci_app/screens/home/home_data.dart';
-import 'package:yet_another_luci_app/screens/home/home_flow.dart';
-import 'package:yet_another_luci_app/screens/home/home_prefs.dart';
-import 'package:yet_another_luci_app/screens/home/home_signal.dart';
-import 'package:yet_another_luci_app/screens/home/home_status.dart';
-import 'package:yet_another_luci_app/screens/stats/wan_usage.dart';
-import 'package:yet_another_luci_app/widgets/keystone/speed_chart.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/screens/router/router_lights.dart';
+import 'package:keystone/modules/noobwrt/datacap/data_plan.dart';
+import 'package:keystone/modules/noobwrt/modem/modem_metrics.dart';
+import 'package:keystone/modules/noobwrt/modem/signal_overview.dart';
+import 'package:keystone/screens/home/home_data.dart';
+import 'package:keystone/screens/home/home_flow.dart';
+import 'package:keystone/screens/home/home_prefs.dart';
+import 'package:keystone/screens/home/home_signal.dart';
+import 'package:keystone/screens/home/home_status.dart';
+import 'package:keystone/screens/stats/wan_usage.dart';
+import 'package:keystone/widgets/keystone/router_drawing.dart';
+import 'package:keystone/widgets/keystone/speed_chart.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class HomeShortcut {
   const HomeShortcut(this.icon, this.label, this.onTap);
@@ -50,6 +52,14 @@ class HomeView extends StatelessWidget {
     this.onSignal,
     this.dataPlan,
     this.onDataPlan,
+    this.update,
+    this.onUpdate,
+    this.weakDevices = const [],
+    this.uptime,
+    this.memPct,
+    this.temp,
+    this.recent = const [],
+    this.onAlerts,
   });
 
   final String routerName;
@@ -86,87 +96,148 @@ class HomeView extends StatelessWidget {
   final SimPlan? dataPlan;
   final VoidCallback? onDataPlan;
 
+  final String? update;
+  final VoidCallback? onUpdate;
+  final List<String> weakDevices;
+  final int? uptime;
+  final double? memPct;
+  final double? temp;
+  final List<(String, DateTime?)> recent;
+  final VoidCallback? onAlerts;
+
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
     final big = MediaQuery.textScalerOf(context).scale(1) >= 1.3;
     final beside = _beside();
     final side = math.max(20.0, (MediaQuery.sizeOf(context).width - 600) / 2);
-    final list = ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(side, 8, side, 24),
-      children: [
-        _topBar(ks),
-        const SizedBox(height: 20),
-        Text(status.headline, style: KeystoneType.headline(ks.tx)),
-        const SizedBox(height: 6),
-        Text(status.detail, style: KeystoneType.secondary(ks.mu)),
-        if (prefs.usage && dataPlan != null && !status.unreachable) ...[
-          const SizedBox(height: 6),
-          HomeDataLine(plan: dataPlan!, now: DateTime.now(), onTap: onDataPlan),
-        ],
-        const SizedBox(height: 20),
-        _picture(ks, big ? null : beside),
-        if (status.unreachable)
-          ..._unreachable(ks)
-        else ...[
-          if (status.tip != null) ...[const SizedBox(height: 20), _problem(ks)],
-          if (big && beside != null) ...[const SizedBox(height: 16), beside],
-          if (prefs.signal && signal != null) ...[
-            const SizedBox(height: 16),
-            SignalDetails(signal!, prefs: prefs, onTap: onSignal),
+    List<Widget> body(GlobalKey routerKey) => [
+      const SizedBox(height: 12),
+      Text(status.headline, style: KeystoneType.headline(ks.tx)),
+      const SizedBox(height: 6),
+      Text.rich(
+        TextSpan(
+          text: status.detail,
+          children: [
+            if (_signalWord() case final w?)
+              TextSpan(
+                text: ' · signal $w',
+                style: TextStyle(color: ks.warnTx),
+              ),
           ],
-          if (prefs.shortcuts && shortcuts.isNotEmpty) ...[
-            const SizedBox(height: 24),
+        ),
+        style: KeystoneType.secondary(ks.mu),
+      ),
+      if (dataPlan != null &&
+          !status.unreachable &&
+          (!prefs.speed ||
+              capStatus(dataPlan!, DateTime.now()).limit != null)) ...[
+        const SizedBox(height: 6),
+        HomeDataLine(plan: dataPlan!, now: DateTime.now(), onTap: onDataPlan),
+      ],
+      if (prefs.speed && !status.unreachable) ...[
+        const SizedBox(height: 16),
+        _stats(ks),
+      ],
+      const SizedBox(height: 20),
+      KeyedSubtree(key: routerKey, child: _picture(ks, big ? null : beside)),
+      if (status.unreachable)
+        ..._unreachable(ks)
+      else ...[
+        if (status.tip != null) ...[const SizedBox(height: 20), _problem(ks)],
+        if (update != null) ...[
+          const SizedBox(height: 12),
+          _card(ks, [
+            _event(
+              ks,
+              LucideIcons.download,
+              'Keystone $update is ready',
+              'Tap to install',
+              onUpdate,
+            ),
+          ]),
+        ],
+        if (big && beside != null) ...[const SizedBox(height: 16), beside],
+        if (prefs.signal && signal != null) ...[
+          const SizedBox(height: 16),
+          SignalDetails(signal!, prefs: prefs, onTap: onSignal),
+        ],
+        if (prefs.shortcuts && shortcuts.isNotEmpty) ...[
+          _header(ks, 'Shortcuts', 'Edit', onEditShortcuts),
+          for (final row in _rows(
+            MediaQuery.textScalerOf(context).scale(1) >= 1.5 ? 1 : 2,
+          )) ...[
             Row(
               children: [
-                Expanded(
-                  child: Text(
-                    'Shortcuts',
-                    style: KeystoneType.secondary(ks.mu),
+                for (final (n, s) in row.indexed) ...[
+                  if (n > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: s == null
+                        ? const SizedBox.shrink()
+                        : _ShortcutButton(s),
                   ),
-                ),
-                if (onEditShortcuts != null)
-                  TextButton(
-                    onPressed: onEditShortcuts,
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(44, 44),
-                    ),
-                    child: Text('Edit', style: KeystoneType.secondary(ks.ac)),
-                  ),
+                ],
               ],
             ),
-            const SizedBox(height: 4),
-            for (final row in _rows(
-              MediaQuery.textScalerOf(context).scale(1) >= 1.5 ? 2 : 4,
-            )) ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final s in row)
-                    Expanded(
-                      child: s == null
-                          ? const SizedBox.shrink()
-                          : _ShortcutButton(s),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-            ],
-          ],
-          if (prefs.speed) ...[const SizedBox(height: 28), _speed(ks)],
-          if (prefs.usage && usage != null) ...[
-            SizedBox(height: prefs.speed ? 24 : 28),
-            _usage(ks, usage!),
+            const SizedBox(height: 8),
           ],
         ],
+        if (status.devices > 0) ...[
+          _header(ks, 'Devices', 'All ${status.devices}', onDevices),
+          _card(ks, [
+            if (weakDevices.isNotEmpty)
+              _event(
+                ks,
+                LucideIcons.signalLow,
+                '${weakDevices.length} on weak signal',
+                weakDevices.length == 1
+                    ? weakDevices.first
+                    : '${weakDevices.first} and ${weakDevices.length - 1} more',
+                onDevices,
+                warn: true,
+              )
+            else
+              _event(
+                ks,
+                LucideIcons.monitorSmartphone,
+                '${status.devices} connected',
+                'None on weak signal',
+                onDevices,
+              ),
+          ]),
+        ],
+        if (uptime != null || memPct != null || temp != null) ...[
+          _header(ks, 'Router', 'Details', onRouter),
+          _health(ks),
+        ],
+        if (recent.isNotEmpty) ...[
+          _header(ks, 'Recently', 'All alerts', onAlerts),
+          _card(ks, [
+            for (final (title, at) in recent)
+              _event(
+                ks,
+                LucideIcons.bell,
+                title,
+                at == null ? '' : agoShort(DateTime.now().difference(at)),
+                onAlerts,
+              ),
+          ]),
+        ],
+        if (prefs.chart) ...[const SizedBox(height: 28), _speed(ks)],
+        if (prefs.usage && usage != null) ...[
+          SizedBox(height: prefs.speed ? 24 : 28),
+          _usage(ks, usage!),
+        ],
       ],
-    );
+    ];
     return SafeArea(
       bottom: false,
-      child: onRefresh == null
-          ? list
-          : RefreshIndicator(onRefresh: onRefresh!, child: list),
+      child: _RisingRouter(
+        side: side,
+        top: (risen) => _topBar(ks, risen),
+        body: body,
+        onRefresh: onRefresh,
+      ),
     );
   }
 
@@ -240,7 +311,7 @@ class HomeView extends StatelessWidget {
               borderRadius: BorderRadius.circular(14),
             ),
           ),
-          icon: const Icon(Icons.wifi_rounded, size: 20),
+          icon: const Icon(LucideIcons.wifi, size: 20),
           label: Text(
             'Open Wi-Fi settings',
             style: KeystoneType.bodyStrong(ks.tx),
@@ -250,8 +321,12 @@ class HomeView extends StatelessWidget {
     ];
   }
 
-  Widget _topBar(KeystoneColors ks) => Row(
+  Widget _topBar(KeystoneColors ks, bool risen) => Row(
     children: [
+      _MiniRouter(
+        shown: risen && !status.unreachable,
+        child: RouterDrawing(model: model, lights: lights, width: 18),
+      ),
       Expanded(
         child: Align(
           alignment: Alignment.centerLeft,
@@ -272,10 +347,10 @@ class HomeView extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: KeystoneType.bodyStrong(
                       ks.tx,
-                    ).copyWith(fontSize: 18),
+                    ).copyWith(fontSize: 17),
                   ),
                 ),
-                Icon(Icons.expand_more_rounded, size: 20, color: ks.mu),
+                Icon(LucideIcons.chevronDown, size: 20, color: ks.mu),
               ],
             ),
           ),
@@ -284,7 +359,7 @@ class HomeView extends StatelessWidget {
       IconButton(
         tooltip: 'Settings',
         onPressed: onSettings,
-        icon: Icon(Icons.settings_outlined, color: ks.mu, size: 22),
+        icon: Icon(LucideIcons.settings, color: ks.mu, size: 22),
       ),
     ],
   );
@@ -332,27 +407,11 @@ class HomeView extends StatelessWidget {
   Widget _speed(KeystoneColors ks) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Row(
-        children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(color: ks.ok, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text('Right now', style: KeystoneType.bodyStrong(ks.tx)),
-          ),
-        ],
+      Text(
+        'Right now',
+        style: KeystoneType.bodyStrong(ks.tx2).copyWith(fontSize: 15),
       ),
-      const SizedBox(height: 8),
-      Wrap(
-        spacing: 20,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.end,
-        children: [_rate(ks, downMbps, 'down'), _rate(ks, upMbps, 'up')],
-      ),
-      if (prefs.chart) ...[
+      ...[
         const SizedBox(height: 14),
         SizedBox(
           height: 64,
@@ -375,7 +434,10 @@ class HomeView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Data used', style: KeystoneType.bodyStrong(ks.tx)),
+        Text(
+          'Data used',
+          style: KeystoneType.bodyStrong(ks.tx2).copyWith(fontSize: 15),
+        ),
         const SizedBox(height: 6),
         Text.rich(
           TextSpan(
@@ -441,22 +503,230 @@ class HomeView extends StatelessWidget {
     );
   }
 
-  Widget _rate(KeystoneColors ks, double mbps, String way) {
-    final mbs = prefs.unit == SpeedUnit.mbs;
-    final v = mbs ? mbps / 8 : mbps;
-    final unit = '${mbs ? 'MB/s' : 'Mbps'} $way';
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        Text(
-          v >= 100 ? v.toStringAsFixed(0) : v.toStringAsFixed(1),
-          style: KeystoneType.title(ks.tx),
+  String? _signalWord() {
+    if (status.unreachable || status.internet == LinkState.down) return null;
+    return switch (signal?.rsrpQuality) {
+      SignalQuality.fair => 'fair',
+      SignalQuality.poor => 'weak',
+      _ => null,
+    };
+  }
+
+  Widget _box(KeystoneColors ks, Widget child, {EdgeInsets? padding}) =>
+      Container(
+        padding: padding ?? const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: ks.sheet,
+          border: Border.all(color: ks.line),
+          borderRadius: BorderRadius.circular(16),
         ),
-        const SizedBox(width: 6),
-        Text(unit, style: KeystoneType.secondary(ks.mu)),
+        child: child,
+      );
+
+  Widget _stats(KeystoneColors ks) {
+    final mbs = prefs.unit == SpeedUnit.mbs;
+    String speed(double v) {
+      final x = mbs ? v / 8 : v;
+      return x >= 100 ? x.toStringAsFixed(0) : x.toStringAsFixed(1);
+    }
+
+    final unit = mbs ? 'MB/s' : 'Mbps';
+    final plan = dataPlan;
+    final words = plan == null ? null : sizeWords(plan.used).split(' ');
+    Widget col(String label, String value, String unit, [Widget? extra]) =>
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: KeystoneType.caption(ks.mu)),
+              const SizedBox(height: 4),
+              Text.rich(
+                TextSpan(
+                  text: value,
+                  children: [
+                    TextSpan(
+                      text: ' $unit',
+                      style: KeystoneType.caption(ks.mu),
+                    ),
+                  ],
+                ),
+                style: KeystoneType.figures(
+                  KeystoneType.sheetTitle(
+                    ks.tx,
+                  ).copyWith(fontSize: 22, fontWeight: FontWeight.w500),
+                ),
+              ),
+              ?extra,
+            ],
+          ),
+        );
+    return _box(
+      ks,
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          col('Down now', speed(downMbps), unit),
+          col('Up now', speed(upMbps), unit),
+          if (words != null)
+            col(
+              'This month',
+              words.first,
+              words.skip(1).join(' '),
+              plan!.kind == PlanKind.none && onDataPlan != null
+                  ? GestureDetector(
+                      onTap: onDataPlan,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Set a plan',
+                          style: KeystoneType.caption(ks.ac),
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _header(
+    KeystoneColors ks,
+    String title,
+    String link,
+    VoidCallback? onTap,
+  ) => Padding(
+    padding: const EdgeInsets.only(top: 20, bottom: 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: KeystoneType.bodyStrong(ks.tx2).copyWith(fontSize: 15),
+          ),
+        ),
+        if (onTap != null)
+          TextButton(
+            onPressed: onTap,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(44, 36),
+              padding: const EdgeInsets.only(left: 4),
+              alignment: Alignment.centerRight,
+            ),
+            child: Text(link, style: KeystoneType.secondary(ks.ac)),
+          ),
       ],
+    ),
+  );
+
+  Widget _card(KeystoneColors ks, List<Widget> rows) => _box(
+    ks,
+    Column(
+      children: [
+        for (final (n, r) in rows.indexed) ...[
+          if (n > 0) Divider(height: 1, color: ks.line),
+          r,
+        ],
+      ],
+    ),
+    padding: const EdgeInsets.symmetric(horizontal: 16),
+  );
+
+  Widget _event(
+    KeystoneColors ks,
+    IconData icon,
+    String title,
+    String line,
+    VoidCallback? onTap, {
+    bool warn = false,
+  }) => InkWell(
+    onTap: onTap,
+    child: Container(
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: warn ? ks.warn : ks.tx2),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: KeystoneType.body(
+                    warn ? ks.warnTx : ks.tx,
+                  ).copyWith(fontSize: 15),
+                ),
+                Text(line, style: KeystoneType.caption(ks.mu)),
+              ],
+            ),
+          ),
+          if (onTap != null)
+            Icon(LucideIcons.chevronRight, size: 20, color: ks.mu),
+        ],
+      ),
+    ),
+  );
+
+  Widget _health(KeystoneColors ks) {
+    final mem = memPct;
+    Widget col(String label, String value, [double? bar]) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: KeystoneType.caption(ks.mu)),
+          const SizedBox(height: 4),
+          Text.rich(
+            TextSpan(
+              children: [
+                for (final m in RegExp(r'[\d.,]+|[^\d.,]+').allMatches(value))
+                  TextSpan(
+                    text: m[0],
+                    style: m[0]!.contains(RegExp(r'\d'))
+                        ? KeystoneType.figures(
+                            KeystoneType.body(ks.tx).copyWith(fontSize: 17),
+                          )
+                        : KeystoneType.secondary(ks.tx2),
+                  ),
+              ],
+            ),
+          ),
+          if (bar != null) ...[
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: bar.clamp(0, 1),
+                minHeight: 4,
+                backgroundColor: ks.line,
+                color: bar >= 0.9
+                    ? ks.bad
+                    : bar >= 0.75
+                    ? ks.warn
+                    : ks.mu,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+    return _box(
+      ks,
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (uptime case final u?) col('Router on for', onlineFor(u)),
+          if (mem != null) ...[
+            const SizedBox(width: 16),
+            col('Memory', '${mem.round()}%', mem / 100),
+          ],
+          if (temp case final t?) ...[
+            const SizedBox(width: 16),
+            col('Temperature', '${t.round()} °C', t / 100),
+          ],
+        ],
+      ),
     );
   }
 
@@ -476,18 +746,20 @@ class HomeView extends StatelessWidget {
     final s = signal;
     final up =
         status.internet == LinkState.ok || status.internet == LinkState.weak;
-    final bars = prefs.signalBars && up ? s?.bars : null;
+    final bars = beside == null && prefs.signalBars && up ? s?.bars : null;
     return HomeFlow(
       beside: beside,
       internetBars: bars,
       barsColor: bars == null || s!.rsrpQuality == SignalQuality.unknown
           ? null
-          : s.rsrpQuality.tone(ks),
+          : s.rsrpQuality.fill(ks),
       layout: prefs.layout,
       flow: prefs.flow,
       devices: devices,
       more: math.max(0, status.devices - devices.length),
-      internetLine: bars == null
+      internetLine: beside != null && up
+          ? 'Mobile data'
+          : bars == null
           ? status.internetLine
           : signalLine(s!) ?? status.internetLine,
       internetMbps: math.max(
@@ -495,8 +767,8 @@ class HomeView extends StatelessWidget {
         devices.fold(0.0, (s, d) => s + d.mbps),
       ),
       internetIcon: status.internet == LinkState.weak
-          ? Icons.cell_tower_rounded
-          : Icons.public_rounded,
+          ? LucideIcons.radioTower
+          : LucideIcons.globe,
       lights: lights,
       model: model,
       problem: problem,
@@ -516,33 +788,167 @@ class _ShortcutButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
+    return Material(
+      color: ks.sheet,
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: ks.line),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: s.onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Column(
-          children: [
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                border: Border.all(color: ks.line),
-                borderRadius: BorderRadius.circular(16),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            children: [
+              Icon(s.icon, size: 20, color: ks.tx),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  s.label,
+                  maxLines: 2,
+                  style: KeystoneType.body(ks.tx).copyWith(fontSize: 15),
+                ),
               ),
-              child: Icon(s.icon, size: 22, color: ks.tx),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              s.label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              softWrap: true,
-              style: KeystoneType.caption(ks.tx2),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
+}
+
+class _RisingRouter extends StatefulWidget {
+  const _RisingRouter({
+    required this.side,
+    required this.top,
+    required this.body,
+    this.onRefresh,
+  });
+
+  final double side;
+  final Widget Function(bool risen) top;
+  final List<Widget> Function(GlobalKey routerKey) body;
+  final Future<void> Function()? onRefresh;
+
+  @override
+  State<_RisingRouter> createState() => _RisingRouterState();
+}
+
+class _RisingRouterState extends State<_RisingRouter> {
+  final _scroll = ScrollController();
+  final _router = GlobalKey();
+  final _list = GlobalKey();
+  var _risen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(
+      () => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _check();
+      }),
+    );
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _check() {
+    final list = _list.currentContext?.findRenderObject() as RenderBox?;
+    final box = _router.currentContext?.findRenderObject() as RenderBox?;
+    var risen = _scroll.offset > 0;
+    if (risen && list != null && box != null && box.attached) {
+      final y =
+          box.localToGlobal(Offset.zero).dy -
+          list.localToGlobal(Offset.zero).dy;
+      risen = y + box.size.height < 0;
+    }
+    if (risen != _risen) setState(() => _risen = risen);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = ListView(
+      key: _list,
+      controller: _scroll,
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.fromLTRB(widget.side, 0, widget.side, 24),
+      children: widget.body(_router),
+    );
+    final refresh = widget.onRefresh;
+    return Column(
+      children: [
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: EdgeInsets.fromLTRB(widget.side, 8, widget.side, 0),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: _risen
+                    ? context.ks.line
+                    : context.ks.line.withValues(alpha: 0),
+              ),
+            ),
+          ),
+          child: widget.top(_risen),
+        ),
+        Expanded(
+          child: refresh == null
+              ? list
+              : RefreshIndicator(onRefresh: refresh, child: list),
+        ),
+      ],
+    );
+  }
+}
+
+class _MiniRouter extends StatelessWidget {
+  const _MiniRouter({required this.shown, required this.child});
+
+  final bool shown;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    final time = Duration(milliseconds: shown ? 240 : 180);
+    final curve = shown ? const Cubic(.25, 1, .5, 1) : const Cubic(.4, 0, 1, 1);
+    return ExcludeSemantics(
+      child: AnimatedContainer(
+        duration: still ? Duration.zero : time,
+        curve: curve,
+        width: shown ? 26 : 0,
+        height: 44,
+        alignment: Alignment.centerLeft,
+        clipBehavior: Clip.none,
+        child: OverflowBox(
+          alignment: Alignment.centerLeft,
+          maxWidth: 26,
+          child: AnimatedOpacity(
+            opacity: shown ? 1 : 0,
+            duration: time,
+            curve: curve,
+            child: AnimatedSlide(
+              offset: shown || still ? Offset.zero : const Offset(0, 0.25),
+              duration: time,
+              curve: curve,
+              child: child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String agoShort(Duration d) {
+  if (d.inMinutes < 1) return 'Just now';
+  if (d.inHours < 1) return '${d.inMinutes} min ago';
+  if (d.inDays < 1) return '${d.inHours} h ago';
+  return '${d.inDays} d ago';
 }

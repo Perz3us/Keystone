@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "devices": [
+      {
+        "mac": "aa:bb:cc:dd:ee:01",
+        "ipv4": 192,
+        "ipv6": ["fd00::21", 5, null],
+        "name": "n/a",
+        "hostname": null,
+        "online": 1,
+        "conn": "quantum",
+        "ssid": 5,
+        "iface": {},
+        "band": "7g",
+        "signal": "-52.5",
+        "noise": "n/a",
+        "rx_rate": 866000,
+        "tx_rate": "780000",
+        "connected": null,
+        "bytes": { "rx": "12345678", "tx": null },
+        "rates": "not-a-map",
+        "lease": { "expires": "1800000000", "static": 0, "static_name": 7 },
+        "paused": 0,
+        "banned": "true",
+        "last_seen": null
+      },
+      1,
+      "x",
+      null
+    ],
+    "ap_mode": "false"
+  }
+}

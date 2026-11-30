@@ -5,18 +5,18 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/cellular/preferred_towers.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/fivegmodem_history.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/history_analysis.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/history_chart.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/history_data.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/history/history_screen.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/noobwrt/cellular/preferred_towers.dart';
+import 'package:keystone/modules/noobwrt/history/fivegmodem_history.dart';
+import 'package:keystone/modules/noobwrt/history/history_analysis.dart';
+import 'package:keystone/modules/noobwrt/history/history_chart.dart';
+import 'package:keystone/modules/noobwrt/history/history_data.dart';
+import 'package:keystone/modules/noobwrt/history/history_screen.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-class _FakeApp extends Fake implements AppState {}
+class _FakeApp extends Fake implements Ubus {}
 
 class _FakeTowers extends PreferredTowers {
   _FakeTowers() : super(_FakeApp());
@@ -78,9 +78,7 @@ Future<void> _pump(
   addTearDown(t.view.reset);
   await t.pumpWidget(
     MaterialApp(
-      theme: dark
-          ? KeystoneTheme.buildDarkTheme()
-          : KeystoneTheme.buildLightTheme(),
+      theme: dark ? keystoneDark() : keystoneLight(),
       builder: (ctx, child) => MediaQuery(
         data: MediaQuery.of(
           ctx,

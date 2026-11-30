@@ -1,0 +1,4 @@
+{
+ "code": 0,
+ "stdout": "Filesystem           1K-blocks      Used Available Use% Mounted on\n/dev/root               104704    104704         0 100% /rom\ntmpfs                   442968     19112    423856   4% /tmp\n/dev/ubi0_2             525856     39380    481640   8% /overlay\noverlayfs:/overlay      525856     39380    481640   8% /\ntmpfs                      512         0       512   0% /dev\n"
+}

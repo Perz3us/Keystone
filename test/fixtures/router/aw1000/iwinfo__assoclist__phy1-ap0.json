@@ -1,0 +1,54 @@
+{
+ "results": [
+  {
+   "mac": "20:47:DA:AA:BB:03",
+   "signal": -24,
+   "signal_avg": -28,
+   "noise": -107,
+   "inactive": 17700,
+   "connected_time": 48093,
+   "thr": 64960,
+   "authorized": true,
+   "authenticated": true,
+   "preamble": "short",
+   "wme": true,
+   "mfp": false,
+   "tdls": false,
+   "mesh llid": 0,
+   "mesh plid": 0,
+   "mesh plink": "",
+   "mesh local PS": "",
+   "mesh peer PS": "",
+   "mesh non-peer PS": "",
+   "rx": {
+    "drop_misc": 0,
+    "packets": 68994,
+    "bytes": 9457349,
+    "ht": true,
+    "vht": false,
+    "he": false,
+    "eht": false,
+    "mhz": 20,
+    "rate": 72200,
+    "mcs": 7,
+    "40mhz": false,
+    "short_gi": true
+   },
+   "tx": {
+    "failed": 0,
+    "retries": 0,
+    "packets": 127845,
+    "bytes": 144004684,
+    "ht": true,
+    "vht": false,
+    "he": false,
+    "eht": false,
+    "mhz": 20,
+    "rate": 72200,
+    "mcs": 7,
+    "40mhz": false,
+    "short_gi": true
+   }
+  }
+ ]
+}

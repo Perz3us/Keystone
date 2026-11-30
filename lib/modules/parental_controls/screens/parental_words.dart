@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import '../models/parental_controls_store.dart';
-import '../models/parental_profile.dart';
+import 'package:keystone/core/model/devices.dart';
+import 'package:keystone/modules/wireless_management/screens/wifi_access_control_screen.dart'
+    show parseMac;
+
+import '../parental_models.dart';
+
+export 'package:keystone/modules/wireless_management/screens/wifi_access_control_screen.dart'
+    show parseMac;
 
 String hhmm(int h, int m) =>
     '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
@@ -12,27 +18,29 @@ String limitWords(int minutes) {
   return m == 0 ? '$h h' : '$h h $m min';
 }
 
-int minutesUsed(ParentalProfile p, ParentalControlsStore store) =>
-    p.macAddresses.fold(0, (a, m) {
-      final u = store.getDailyMinutesUsed(m);
-      return u > a ? u : a;
-    });
+Map<String, String> deviceNames(DevicesData? data) => {
+  for (final d in data?.devices ?? const <Device>[])
+    if (parseMac(d.mac ?? '') case final mac?)
+      if ((d.name ?? d.hostname ?? '').trim() case final n
+          when n.isNotEmpty && n != '*')
+        mac: n,
+};
 
-String bedtimeWords(TimeSchedule s) {
-  final days = s.activeDays;
+String bedtimeWords(BlockWindow s) {
+  final days = s.days;
   const week = {
-    ScheduleDay.monday,
-    ScheduleDay.tuesday,
-    ScheduleDay.wednesday,
-    ScheduleDay.thursday,
-    ScheduleDay.friday,
+    Weekday.monday,
+    Weekday.tuesday,
+    Weekday.wednesday,
+    Weekday.thursday,
+    Weekday.friday,
   };
   const nights = {
-    ScheduleDay.sunday,
-    ScheduleDay.monday,
-    ScheduleDay.tuesday,
-    ScheduleDay.wednesday,
-    ScheduleDay.thursday,
+    Weekday.sunday,
+    Weekday.monday,
+    Weekday.tuesday,
+    Weekday.wednesday,
+    Weekday.thursday,
   };
   final when = days.length == 7
       ? 'every day'
@@ -40,15 +48,14 @@ String bedtimeWords(TimeSchedule s) {
       ? 'weekdays'
       : days.length == 5 && days.containsAll(nights)
       ? 'school nights'
-      : days.length == 2 &&
-            days.containsAll({ScheduleDay.saturday, ScheduleDay.sunday})
+      : days.length == 2 && days.containsAll({Weekday.saturday, Weekday.sunday})
       ? 'weekends'
       : [
-          for (final d in ScheduleDay.values)
-            if (days.contains(d)) d.shortLabel,
+          for (final d in Weekday.values)
+            if (days.contains(d)) d.abbr,
         ].join(', ');
-  return '${hhmm(s.blockHour, s.blockMinute)} to '
-      '${hhmm(s.resumeHour, s.resumeMinute)}, $when';
+  return '${hhmm(s.fromHour, s.fromMinute)} to '
+      '${hhmm(s.toHour, s.toMinute)}, $when';
 }
 
 String filterWords(ContentFilterDns f) => switch (f) {
@@ -66,40 +73,40 @@ String pauseWords(PauseDuration d) => switch (d) {
   PauseDuration.indefinite => 'Until I turn it back on',
 };
 
-bool isPausedNow(ParentalProfile p) =>
-    p.isEnabled && p.isPaused && (p.pauseExpiresAt == null || p.isTimedPause);
+bool isPausedNow(KidProfile p) =>
+    p.active && p.paused && (p.pausedUntil == null || p.pauseRunning);
 
-String personStatus(ParentalProfile p, {int used = 0}) {
-  if (!p.isEnabled) return 'Rules off, free access';
-  if (p.isTimedPause) {
-    final t = p.pauseExpiresAt!.toLocal();
+String personStatus(KidProfile p, {int used = 0}) {
+  if (!p.active) return 'Rules off, free access';
+  if (p.pauseRunning) {
+    final t = p.pausedUntil!.toLocal();
     return 'Paused until ${hhmm(t.hour, t.minute)}';
   }
-  if (p.isPaused) return 'Paused';
-  if (p.isScheduleBlocked) {
+  if (p.paused) return 'Paused';
+  if (p.inQuietHours) {
     final s = p.schedule!;
-    return 'Bedtime until ${hhmm(s.resumeHour, s.resumeMinute)}';
+    return 'Bedtime until ${hhmm(s.toHour, s.toMinute)}';
   }
-  if (p.isDailyLimitReached(used)) return 'Out of time for today';
-  final n = p.macAddresses.length;
+  if (p.limitReached(used)) return 'Out of time for today';
+  final n = p.macs.length;
   return [
     n == 0 ? 'No devices yet' : '$n device${n == 1 ? '' : 's'}',
     if (p.hasSchedule)
-      'bedtime ${hhmm(p.schedule!.blockHour, p.schedule!.blockMinute)}',
-    if (p.hasTimeLimit)
-      '${limitWords((p.dailyTimeLimitMinutes! - used).clamp(0, 1 << 30))} left today',
+      'bedtime ${hhmm(p.schedule!.fromHour, p.schedule!.fromMinute)}',
+    if (p.hasLimit)
+      '${limitWords((p.dailyMinutes! - used).clamp(0, 1 << 30))} left today',
   ].join(' · ');
 }
 
-String eventWords(ParentalEventType t) => switch (t) {
-  ParentalEventType.paused => 'Paused',
-  ParentalEventType.resumed => 'Back on',
-  ParentalEventType.schedulePaused => 'Bedtime started',
-  ParentalEventType.scheduleResumed => 'Bedtime ended',
-  ParentalEventType.limitReached => 'Ran out of time',
-  ParentalEventType.limitOverridden => 'Got 30 more minutes',
-  ParentalEventType.profileCreated => 'Added',
-  ParentalEventType.profileDeleted => 'Removed',
-  ParentalEventType.profileUpdated => 'Rules changed',
-  ParentalEventType.contentFilterApplied => 'Site filter changed',
+String eventWords(ProfileEventKind t) => switch (t) {
+  ProfileEventKind.paused => 'Paused',
+  ProfileEventKind.resumed => 'Back on',
+  ProfileEventKind.schedulePaused => 'Bedtime started',
+  ProfileEventKind.scheduleResumed => 'Bedtime ended',
+  ProfileEventKind.limitReached => 'Ran out of time',
+  ProfileEventKind.limitOverridden => 'Got 30 more minutes',
+  ProfileEventKind.profileCreated => 'Added',
+  ProfileEventKind.profileDeleted => 'Removed',
+  ProfileEventKind.profileUpdated => 'Rules changed',
+  ProfileEventKind.contentFilterApplied => 'Site filter changed',
 };

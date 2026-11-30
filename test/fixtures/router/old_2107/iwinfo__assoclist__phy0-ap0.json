@@ -1,0 +1,20 @@
+{
+ "results": [
+  {
+   "mac": "E0:D4:64:AA:BB:02",
+   "signal": -40,
+   "noise": -95,
+   "inactive": 100,
+   "rx": {
+    "rate": 866700,
+    "mcs": 9,
+    "packets": 1000
+   },
+   "tx": {
+    "rate": 866700,
+    "mcs": 9,
+    "packets": 2000
+   }
+  }
+ ]
+}

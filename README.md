@@ -262,15 +262,6 @@ Bug reports, ideas and pull requests are welcome. Before a pull request, run `da
 
 If Keystone is useful to you, you can [sponsor me on GitHub](https://github.com/sponsors/Perz3us).
 
-## Credits
-
-Keystone grew out of two other open source apps. Thanks to both authors.
-
-| Project | Author | Role |
-| --- | --- | --- |
-| [LuCI Mobile](https://github.com/cogwheel0/luci-mobile) | [cogwheel0](https://github.com/cogwheel0) | The original app |
-| [YALA](https://github.com/nightcodex7/yala) | [nightcodex7](https://github.com/nightcodex7) | The version Keystone started from |
-
 ## License
 
 Keystone is free software under the [GNU General Public License v3.0](LICENSE) or any later
@@ -278,11 +269,9 @@ version. You can use, change and share it. If you share a changed version, share
 under the same license. It comes with no warranty.
 
 <sub>
-Copyright © 2025-2026 cogwheel0 (original work)<br>
-Copyright © 2026 @nightcodex7 (modifications)<br>
-Copyright © 2026 Perz3us (modifications)
+Copyright © 2026 The Keystone authors
 </sub>
 
 <br>
 
-<sub>Keystone isn't affiliated with OpenWrt, Arcadyan, Telstra, Quectel or the projects above.</sub>
+<sub>Keystone isn't affiliated with OpenWrt, Arcadyan, Telstra or Quectel.</sub>

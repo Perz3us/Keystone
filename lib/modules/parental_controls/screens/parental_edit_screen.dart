@@ -2,22 +2,28 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/modules/wireless_management/screens/wifi_access_control_screen.dart'
-    show parseMac;
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import '../controllers/parental_controls_controller.dart';
-import '../models/parental_controls_store.dart';
-import '../models/parental_profile.dart';
+import 'dart:math';
+
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import '../parental_models.dart';
 import 'parental_controls_screen.dart';
 import 'parental_words.dart';
 
 const parentalLimits = [30, 60, 90, 120, 180, 240];
 
+String _newId() {
+  final r = Random.secure();
+  return [
+    for (var i = 0; i < 8; i++)
+      r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
+}
+
 class ParentalEditScreen extends ConsumerStatefulWidget {
   const ParentalEditScreen({super.key, this.existing});
-  final ParentalProfile? existing;
+  final KidProfile? existing;
 
   @override
   ConsumerState<ParentalEditScreen> createState() => _ParentalEditScreenState();
@@ -26,29 +32,29 @@ class ParentalEditScreen extends ConsumerStatefulWidget {
 class _ParentalEditScreenState extends ConsumerState<ParentalEditScreen> {
   late final _name = TextEditingController(text: widget.existing?.name ?? '');
   late final _macs = <String>{
-    ...?widget.existing?.macAddresses.map((m) => parseMac(m) ?? m),
+    ...?widget.existing?.macs.map((m) => parseMac(m) ?? m),
   };
   late bool _bedtime = widget.existing?.hasSchedule ?? false;
-  late TimeSchedule _schedule =
+  late BlockWindow _schedule =
       widget.existing?.schedule ??
-      TimeSchedule(
-        activeDays: ScheduleDay.values.toSet(),
-        blockHour: 21,
-        blockMinute: 0,
-        resumeHour: 7,
-        resumeMinute: 0,
+      BlockWindow(
+        days: Weekday.values.toSet(),
+        fromHour: 21,
+        fromMinute: 0,
+        toHour: 7,
+        toMinute: 0,
       );
-  late int? _limit = widget.existing?.hasTimeLimit ?? false
-      ? widget.existing!.dailyTimeLimitMinutes
+  late int? _limit = widget.existing?.hasLimit ?? false
+      ? widget.existing!.dailyMinutes
       : null;
   late ContentFilterDns _filter =
       widget.existing?.contentFilter ?? ContentFilterDns.none;
   late final _dns1 = TextEditingController(
-    text: widget.existing?.customDnsServers.firstOrNull ?? '',
+    text: widget.existing?.ownDns.firstOrNull ?? '',
   );
   late final _dns2 = TextEditingController(
-    text: (widget.existing?.customDnsServers.length ?? 0) > 1
-        ? widget.existing!.customDnsServers[1]
+    text: (widget.existing?.ownDns.length ?? 0) > 1
+        ? widget.existing!.ownDns[1]
         : '',
   );
   final _typed = TextEditingController();
@@ -71,54 +77,48 @@ class _ParentalEditScreenState extends ConsumerState<ParentalEditScreen> {
     final t = await showTimePicker(
       context: context,
       initialTime: off
-          ? TimeOfDay(hour: _schedule.blockHour, minute: _schedule.blockMinute)
-          : TimeOfDay(
-              hour: _schedule.resumeHour,
-              minute: _schedule.resumeMinute,
-            ),
+          ? TimeOfDay(hour: _schedule.fromHour, minute: _schedule.fromMinute)
+          : TimeOfDay(hour: _schedule.toHour, minute: _schedule.toMinute),
     );
     if (t == null) return;
     setState(
       () => _schedule = off
-          ? _schedule.copyWith(blockHour: t.hour, blockMinute: t.minute)
-          : _schedule.copyWith(resumeHour: t.hour, resumeMinute: t.minute),
+          ? _schedule.copyWith(fromHour: t.hour, fromMinute: t.minute)
+          : _schedule.copyWith(toHour: t.hour, toMinute: t.minute),
     );
   }
 
   Future<void> _save() async {
     setState(() => _saving = true);
     final e = widget.existing;
-    final p = ParentalProfile(
-      id: e?.id ?? ParentalControlsStore.generateId(),
+    final p = KidProfile(
+      id: e?.id ?? _newId(),
       name: _name.text.trim(),
       icon: e?.icon ?? '',
       color: e?.color ?? '#3B82F6',
-      macAddresses: _macs.toList(),
-      isPaused: e?.isPaused ?? false,
-      isEnabled: e?.isEnabled ?? true,
-      pauseExpiresAt: e?.pauseExpiresAt,
+      macs: _macs.toList(),
+      paused: e?.paused ?? false,
+      active: e?.active ?? true,
+      pausedUntil: e?.pausedUntil,
       schedule: _bedtime
           ? _schedule.copyWith(
               enabled: true,
-              activeDays: _schedule.activeDays.isEmpty
-                  ? ScheduleDay.values.toSet()
-                  : _schedule.activeDays,
+              days: _schedule.days.isEmpty
+                  ? Weekday.values.toSet()
+                  : _schedule.days,
             )
           : null,
-      dailyTimeLimitMinutes: _limit,
+      dailyMinutes: _limit,
       contentFilter: _filter,
-      customDnsServers: _filter == ContentFilterDns.custom
+      ownDns: _filter == ContentFilterDns.custom
           ? [
               for (final d in [_dns1.text.trim(), _dns2.text.trim()])
                 if (d.isNotEmpty) d,
             ]
           : const [],
     );
-    final app = ref.read(appStateProvider);
-    final c = ParentalControlsController.instance;
-    final r = e == null
-        ? await c.addProfile(p, app, context: context)
-        : await c.updateProfile(p, e, app, context: context);
+    final c = parentalOf(ref);
+    final r = e == null ? await c.add(p) : await c.update(p, e);
     if (!mounted) return;
     setState(() => _saving = false);
     if (parentalSay(context, r)) Navigator.pop(context);
@@ -127,9 +127,16 @@ class _ParentalEditScreenState extends ConsumerState<ParentalEditScreen> {
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    final app = ref.watch(appStateProvider);
+    final data = ref
+        .watch(devicesProvider(ref.watch(activeRouterIdProvider)))
+        .valueOrNull
+        ?.data;
+    final names = deviceNames(data);
     final known = {
-      for (final c in app.clients) ?parseMac(c.macAddress): c.displayName,
+      for (final m in [
+        for (final d in data?.devices ?? const []) ?parseMac(d.mac ?? ''),
+      ])
+        m: names[m] ?? m,
     };
     final listed = {..._macs, ...known.keys}.toList()
       ..sort((a, b) {
@@ -234,7 +241,7 @@ class _ParentalEditScreenState extends ConsumerState<ParentalEditScreen> {
               KsRow(
                 title: 'Internet off at',
                 trailing: Text(
-                  hhmm(_schedule.blockHour, _schedule.blockMinute),
+                  hhmm(_schedule.fromHour, _schedule.fromMinute),
                   style: KeystoneType.bodyStrong(ks.tx),
                 ),
                 chevron: false,
@@ -243,7 +250,7 @@ class _ParentalEditScreenState extends ConsumerState<ParentalEditScreen> {
               KsRow(
                 title: 'Back on at',
                 trailing: Text(
-                  hhmm(_schedule.resumeHour, _schedule.resumeMinute),
+                  hhmm(_schedule.toHour, _schedule.toMinute),
                   style: KeystoneType.bodyStrong(ks.tx),
                 ),
                 chevron: false,
@@ -254,14 +261,14 @@ class _ParentalEditScreenState extends ConsumerState<ParentalEditScreen> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  for (final d in ScheduleDay.values)
+                  for (final d in Weekday.values)
                     FilterChip(
-                      label: Text(d.shortLabel),
-                      selected: _schedule.activeDays.contains(d),
+                      label: Text(d.abbr),
+                      selected: _schedule.days.contains(d),
                       onSelected: (v) => setState(() {
-                        final days = {..._schedule.activeDays};
+                        final days = {..._schedule.days};
                         v ? days.add(d) : days.remove(d);
-                        _schedule = _schedule.copyWith(activeDays: days);
+                        _schedule = _schedule.copyWith(days: days);
                       }),
                     ),
                 ],

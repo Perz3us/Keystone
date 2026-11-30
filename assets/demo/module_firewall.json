@@ -1,0 +1,83 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "f1e2d3c4",
+  "data": {
+    "id": "firewall",
+    "configs": {
+      "firewall": {
+        "cfg01": {
+          ".type": "defaults",
+          ".name": "cfg01",
+          ".index": 0,
+          ".anonymous": true,
+          "input": "ACCEPT",
+          "output": "ACCEPT",
+          "forward": "REJECT",
+          "synflood_protect": "1"
+        },
+        "lan": {
+          ".type": "zone",
+          ".name": "lan",
+          ".index": 1,
+          ".anonymous": false,
+          "name": "lan",
+          "input": "ACCEPT",
+          "output": "ACCEPT",
+          "forward": "ACCEPT",
+          "network": ["lan"]
+        },
+        "wan": {
+          ".type": "zone",
+          ".name": "wan",
+          ".index": 2,
+          ".anonymous": false,
+          "name": "wan",
+          "input": "REJECT",
+          "output": "ACCEPT",
+          "forward": "REJECT",
+          "masq": "1",
+          "network": ["wan", "wan6"]
+        },
+        "cfg02": {
+          ".type": "forwarding",
+          ".name": "cfg02",
+          ".index": 3,
+          ".anonymous": true,
+          "src": "lan",
+          "dest": "wan"
+        },
+        "cfg03": {
+          ".type": "redirect",
+          ".name": "cfg03",
+          ".index": 4,
+          ".anonymous": true,
+          "name": "SSH Forward",
+          "src": "wan",
+          "src_dport": "2222",
+          "dest": "lan",
+          "dest_ip": "192.168.1.1",
+          "dest_port": "22",
+          "proto": "tcp",
+          "target": "DNAT"
+        },
+        "cfg04": {
+          ".type": "rule",
+          ".name": "cfg04",
+          ".index": 5,
+          ".anonymous": true,
+          "name": "Allow-DHCP-Renew",
+          "src": "wan",
+          "dest": "lan",
+          "proto": "udp",
+          "dest_port": "68",
+          "target": "ACCEPT"
+        }
+      }
+    },
+    "status": {
+      "backend": "fw4"
+    }
+  }
+}

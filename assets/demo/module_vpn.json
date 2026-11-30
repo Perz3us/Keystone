@@ -1,0 +1,98 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "v1a2b3c4",
+  "data": {
+    "id": "vpn",
+    "configs": {
+      "network": {
+        "wg0": {
+          ".type": "interface",
+          ".name": "wg0",
+          "proto": "wireguard",
+          "private_key": "__set__",
+          "listen_port": "51820"
+        }
+      },
+      "openvpn": {
+        "custom_client": {
+          ".type": "openvpn",
+          ".name": "custom_client",
+          "enabled": "1",
+          "dev": "tun0"
+        },
+        "sample_client": {
+          ".type": "openvpn",
+          ".name": "sample_client",
+          "enabled": "0"
+        }
+      },
+      "tailscale": {
+        "settings": {
+          ".type": "settings",
+          ".name": "settings",
+          "enabled": "1"
+        }
+      },
+      "nextdns": {
+        "main": {
+          ".type": "nextdns",
+          ".name": "main",
+          "enabled": "1",
+          "profile": "abcdef"
+        }
+      },
+      "cloudflared": {
+        "main": {
+          ".type": "cloudflared",
+          ".name": "main",
+          "enabled": "1",
+          "token": "__set__",
+          "tunnel_name": "home-router-tunnel"
+        }
+      }
+    },
+    "status": {
+      "wireguard": [
+        {
+          "interface": "wg0",
+          "public_key": "peer-one",
+          "endpoint": "192.168.50.2:51820",
+          "latest_handshake": 1700000000,
+          "rx": 15420000,
+          "tx": 4210000
+        },
+        {
+          "interface": "wg0",
+          "public_key": "peer-two",
+          "endpoint": "10.20.0.2:51820",
+          "latest_handshake": 1700000000,
+          "rx": 850000,
+          "tx": 210000
+        }
+      ],
+      "tailscale": {
+        "ips": [
+          "100.64.0.15",
+          "fd7a:115c:a1e0::f"
+        ],
+        "online": true,
+        "backend_state": "Running",
+        "host_name": "home-router",
+        "peers": 3
+      },
+      "openvpn": {
+        "running": true,
+        "instances": [
+          "custom_client"
+        ]
+      },
+      "services": {
+        "tailscale": true,
+        "nextdns": true,
+        "cloudflared": true
+      }
+    }
+  }
+}

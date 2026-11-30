@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
+import 'package:keystone/design/keystone_tokens.dart';
 
 class SpeedChart extends StatelessWidget {
   const SpeedChart({

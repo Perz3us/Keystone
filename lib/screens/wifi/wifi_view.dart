@@ -1,25 +1,37 @@
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/screens/wifi/wifi_info.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/screens/wifi/share_wifi_sheet.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:keystone/screens/wifi/wifi_info.dart';
+import 'package:keystone/screens/wifi/wifi_ui.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class WifiView extends StatefulWidget {
   const WifiView({
     super.key,
     required this.routerName,
-    required this.home,
-    required this.bands,
+    this.home,
+    this.bands = const [],
     this.guest,
     this.loading = false,
+    this.failed = false,
+    this.canEdit = true,
+    this.note,
+    this.pending = const {},
     this.onRouterMenu,
     this.onSettings,
-    required this.onEditName,
-    required this.onEditPassword,
-    required this.onBand,
-    required this.onGuest,
-    required this.onSetUpGuest,
-    required this.onShare,
-    required this.onMoreOptions,
+    this.onEditName,
+    this.onEditPassword,
+    this.onBand,
+    this.onSetUpGuest,
+    this.onShare,
+    this.onMoreOptions,
     this.onRefresh,
+    this.onTryAgain,
   });
 
   final String routerName;
@@ -27,16 +39,20 @@ class WifiView extends StatefulWidget {
   final List<WifiBand> bands;
   final WifiNet? guest;
   final bool loading;
+  final bool failed;
+  final bool canEdit;
+  final String? note;
+  final Set<String> pending;
   final VoidCallback? onRouterMenu;
   final VoidCallback? onSettings;
-  final VoidCallback onEditName;
-  final VoidCallback onEditPassword;
-  final void Function(WifiBand band, bool on) onBand;
-  final ValueChanged<bool> onGuest;
-  final VoidCallback onSetUpGuest;
-  final VoidCallback onShare;
-  final VoidCallback onMoreOptions;
+  final VoidCallback? onEditName;
+  final VoidCallback? onEditPassword;
+  final void Function(WifiBand band, bool on)? onBand;
+  final VoidCallback? onSetUpGuest;
+  final VoidCallback? onShare;
+  final VoidCallback? onMoreOptions;
   final Future<void> Function()? onRefresh;
+  final VoidCallback? onTryAgain;
 
   @override
   State<WifiView> createState() => _WifiViewState();
@@ -45,282 +61,368 @@ class WifiView extends StatefulWidget {
 class _WifiViewState extends State<WifiView> {
   bool _reveal = false;
 
-  Future<void> _confirmOff(String what, int devices, VoidCallback off) async {
-    final ks = context.ks;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        backgroundColor: ks.sheet,
-        title: Text('Turn off $what?', style: KeystoneType.sheetTitle(ks.tx)),
-        content: Text(
-          offWarning(what, devices),
-          style: KeystoneType.body(ks.tx2),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: Text('Keep on', style: KeystoneType.body(ks.tx)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: Text('Turn off', style: KeystoneType.body(ks.bad)),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) off();
-  }
-
   @override
-  Widget build(BuildContext context) {
+  Widget build(final BuildContext context) {
     final ks = context.ks;
-    final home = widget.home;
-    final guest = widget.guest;
-    final onWifi = widget.bands.fold<int>(0, (s, b) => s + b.devices);
-
+    final w = widget;
+    final side = math.max(20.0, (MediaQuery.sizeOf(context).width - 600) / 2);
+    final home = w.home;
+    final guest = w.guest;
     final list = ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+      physics: alwaysScroll,
+      padding: EdgeInsets.fromLTRB(side, 8, side, 24),
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: widget.onRouterMenu,
-                  style: TextButton.styleFrom(
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(44, 44),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          widget.routerName,
-                          overflow: TextOverflow.ellipsis,
-                          style: KeystoneType.bodyStrong(
-                            ks.tx,
-                          ).copyWith(fontSize: 18),
-                        ),
-                      ),
-                      Icon(Icons.expand_more_rounded, size: 20, color: ks.mu),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            if (widget.onSettings != null)
-              IconButton(
-                tooltip: 'Settings',
-                onPressed: widget.onSettings,
-                icon: Icon(Icons.settings_outlined, color: ks.mu),
-              ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Text('Wi-Fi', style: KeystoneType.title(ks.tx)),
-        const SizedBox(height: 4),
-        Text(
-          [
-            '$onWifi device${onWifi == 1 ? '' : 's'} on Wi-Fi',
-            if (guest != null) '${guest.devices} on guest',
-          ].join(' · '),
-          style: KeystoneType.secondary(ks.mu),
-        ),
-        if (home == null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 32),
-            child: Text(
-              widget.loading
-                  ? 'Reading the Wi-Fi settings…'
-                  : "This router doesn't have a Wi-Fi network set up.",
-              style: KeystoneType.body(ks.mu),
-            ),
-          )
-        else ...[
-          _heading(ks, 'Home network'),
-          _row(
-            ks,
-            title: 'Name',
-            sub: Text(home.ssid, style: KeystoneType.caption(ks.mu)),
-            onTap: widget.onEditName,
-          ),
-          if (!home.open)
-            _row(
-              ks,
-              title: 'Password',
-              sub: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      _reveal ? (home.key ?? '') : '••••••••••',
-                      overflow: TextOverflow.ellipsis,
-                      style: KeystoneType.caption(ks.mu),
-                    ),
-                  ),
-                  if (home.key != null)
-                    IconButton(
-                      tooltip: _reveal ? 'Hide password' : 'Show password',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => setState(() => _reveal = !_reveal),
-                      icon: Icon(
-                        _reveal
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        size: 18,
-                        color: ks.mu,
-                      ),
-                    ),
-                ],
-              ),
-              onTap: widget.onEditPassword,
-            ),
-          for (final b in widget.bands)
-            _switch(
-              ks,
-              title: b.label,
-              line: bandLine(b.label, b.devices),
-              value: b.on,
-              onChanged: (on) => on
-                  ? widget.onBand(b, true)
-                  : _confirmOff(
-                      b.label,
-                      b.devices,
-                      () => widget.onBand(b, false),
-                    ),
-            ),
-          if (widget.bands.length > 1)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                'Keystone asks first before anything that would disconnect '
-                'devices, like turning a band off.',
-                style: KeystoneType.secondary(ks.mu),
-              ),
-            ),
-          _heading(ks, 'Guest network'),
-          if (guest != null)
-            _switch(
-              ks,
-              title: 'Guest Wi-Fi',
-              line: "Visitors get internet but can't see your devices",
-              value: guest.enabled,
-              onChanged: (on) => on
-                  ? widget.onGuest(true)
-                  : _confirmOff(
-                      'Guest Wi-Fi',
-                      guest.devices,
-                      () => widget.onGuest(false),
-                    ),
-            )
-          else
-            _row(
-              ks,
-              title: 'Set up guest Wi-Fi',
-              sub: Text(
-                "Visitors get internet but can't see your devices",
-                style: KeystoneType.caption(ks.mu),
-              ),
-              onTap: widget.onSetUpGuest,
-            ),
-          const SizedBox(height: 20),
-          FilledButton.icon(
-            onPressed: widget.onShare,
-            style: FilledButton.styleFrom(
-              backgroundColor: ks.tx,
-              foregroundColor: ks.bg,
-              minimumSize: const Size(double.infinity, 50),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-            ),
-            icon: const Icon(Icons.qr_code_rounded, size: 20),
-            label: Text('Share Wi-Fi', style: KeystoneType.bodyStrong(ks.bg)),
-          ),
+        _topBar(ks),
+        gap(8),
+        Text('Wi-Fi', style: KeystoneType.headline(ks.tx)),
+        if (w.note != null) ...[
+          gap(4),
+          Text(w.note!, style: KeystoneType.caption(ks.mu)),
         ],
-        const SizedBox(height: 8),
-        _row(
-          ks,
-          title: 'More options',
-          sub: Text(
-            'Every network, channels, who can join',
-            style: KeystoneType.caption(ks.mu),
-          ),
-          onTap: widget.onMoreOptions,
-          last: true,
-        ),
+        gap(16),
+        if (home == null)
+          ..._empty(ks)
+        else ...[
+          _homeCard(ks, home),
+          if (w.bands.isNotEmpty) ...[
+            _label(ks, 'Bands'),
+            _card(ks, [
+              for (final band in w.bands)
+                _switchRow(
+                  ks,
+                  band.label,
+                  bandLine(band.label, band.devices),
+                  band.on,
+                  busy: w.pending.contains(band.radio),
+                  onChanged: w.canEdit && w.onBand != null
+                      ? (on) => w.onBand!(band, on)
+                      : null,
+                ),
+            ]),
+          ],
+          gap(12),
+          _card(ks, [
+            if (guest != null)
+              _linkRow(
+                ks,
+                'Guest Wi-Fi',
+                "Internet only, can't see your devices",
+                w.onSetUpGuest,
+                value: guest.enabled ? 'On' : 'Off',
+              )
+            else
+              _linkRow(
+                ks,
+                'Set up guest Wi-Fi',
+                "Internet only, can't see your devices",
+                w.onSetUpGuest,
+              ),
+            _linkRow(
+              ks,
+              'More options',
+              'Channels, every network, who can join',
+              w.onMoreOptions,
+            ),
+          ]),
+        ],
+        if (home == null) ...[
+          gap(8),
+          _card(ks, [
+            _linkRow(
+              ks,
+              'More options',
+              'Channels, every network, who can join',
+              w.onMoreOptions,
+            ),
+          ]),
+        ],
       ],
     );
     return SafeArea(
       bottom: false,
-      child: widget.onRefresh == null
+      child: w.onRefresh == null
           ? list
-          : RefreshIndicator(onRefresh: widget.onRefresh!, child: list),
+          : RefreshIndicator(onRefresh: w.onRefresh!, child: list),
     );
   }
 
-  Widget _heading(KeystoneColors ks, String text) => Padding(
-    padding: const EdgeInsets.only(top: 22, bottom: 4),
-    child: Text(text, style: KeystoneType.secondary(ks.mu)),
+  Widget _label(KeystoneColors ks, String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 20, 4, 6),
+    child: Text(
+      text,
+      style: KeystoneType.caption(
+        ks.mu,
+      ).copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+    ),
   );
 
-  Widget _row(
-    KeystoneColors ks, {
-    required String title,
-    required Widget sub,
-    required VoidCallback onTap,
-    bool last = false,
+  Widget _card(KeystoneColors ks, List<Widget> rows, {EdgeInsets? padding}) =>
+      Container(
+        padding: padding ?? const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          color: ks.node,
+          border: Border.all(color: ks.line),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (n, r) in rows.indexed) ...[
+              if (n > 0) Divider(height: 1, color: ks.line),
+              r,
+            ],
+          ],
+        ),
+      );
+
+  Widget _lines(KeystoneColors ks, String title, String line) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(title, style: KeystoneType.body(ks.tx)),
+      Text(line, style: KeystoneType.caption(ks.mu)),
+    ],
+  );
+
+  Widget _switchRow(
+    KeystoneColors ks,
+    String title,
+    String line,
+    bool value, {
+    bool busy = false,
+    ValueChanged<bool>? onChanged,
+  }) => MergeSemantics(
+    child: InkWell(
+      onTap: busy || onChanged == null ? null : () => onChanged(!value),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 60),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(child: _lines(ks, title, line)),
+            if (busy)
+              const Padding(padding: EdgeInsets.all(12), child: Busy())
+            else
+              Switch(value: value, onChanged: onChanged),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _linkRow(
+    KeystoneColors ks,
+    String title,
+    String line,
+    VoidCallback? onTap, {
+    String? value,
   }) => InkWell(
     onTap: onTap,
     child: Container(
-      constraints: const BoxConstraints(minHeight: 56),
+      constraints: const BoxConstraints(minHeight: 60),
       padding: const EdgeInsets.symmetric(vertical: 8),
-      decoration: BoxDecoration(
-        border: last ? null : Border(bottom: BorderSide(color: ks.line)),
-      ),
       child: Row(
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: KeystoneType.body(ks.tx)),
-                sub,
-              ],
-            ),
-          ),
-          Icon(Icons.chevron_right_rounded, color: ks.mu),
+          Expanded(child: _lines(ks, title, line)),
+          if (value != null) Text(value, style: KeystoneType.secondary(ks.mu)),
+          Icon(LucideIcons.chevronRight, size: 20, color: ks.mu),
         ],
       ),
     ),
   );
 
-  Widget _switch(
-    KeystoneColors ks, {
-    required String title,
-    required String line,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) => Container(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    decoration: BoxDecoration(
-      border: Border(bottom: BorderSide(color: ks.line)),
-    ),
-    child: Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _homeCard(KeystoneColors ks, WifiNet home) {
+    final w = widget;
+    final key = home.key;
+    final qr = Semantics(
+      button: true,
+      label: _reveal ? 'QR code to join ${home.ssid}' : 'Show the QR code',
+      child: GestureDetector(
+        onTap: _reveal ? w.onShare : () => setState(() => _reveal = true),
+        child: Container(
+          width: 84,
+          height: 84,
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: ks.line),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Stack(
+            alignment: Alignment.center,
             children: [
-              Text(title, style: KeystoneType.body(ks.tx)),
-              Text(line, style: KeystoneType.caption(ks.mu)),
+              ImageFiltered(
+                enabled: !_reveal,
+                imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                child: QrImageView(
+                  data: wifiQrPayload(home),
+                  padding: EdgeInsets.zero,
+                ),
+              ),
+              if (!_reveal)
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      LucideIcons.eye,
+                      size: 18,
+                      color: Color(0xFF151B24),
+                    ),
+                    Text(
+                      'Show',
+                      style: KeystoneType.caption(const Color(0xFF151B24)),
+                    ),
+                  ],
+                ),
             ],
           ),
         ),
-        Switch(value: value, onChanged: onChanged, activeTrackColor: ks.ac),
+      ),
+    );
+    return _card(ks, padding: const EdgeInsets.all(12), [
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (home.open || key != null) ...[qr, const SizedBox(width: 12)],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Home network',
+                            style: KeystoneType.caption(ks.mu),
+                          ),
+                        ),
+                        if (w.canEdit && w.onEditName != null)
+                          TextButton(
+                            onPressed: w.onEditName,
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(44, 32),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: Text(
+                              'Edit',
+                              style: KeystoneType.secondary(ks.ac),
+                            ),
+                          ),
+                      ],
+                    ),
+                    Text(
+                      home.ssid,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: KeystoneType.sheetTitle(ks.tx),
+                    ),
+                    if (!home.open) ...[
+                      gap(8),
+                      WifiKeyField(
+                        key,
+                        reveal: _reveal,
+                        onReveal: () => setState(() => _reveal = !_reveal),
+                        onTap: w.canEdit ? w.onEditPassword : null,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          gap(12),
+          FilledButton.icon(
+            onPressed: w.onShare,
+            style: FilledButton.styleFrom(
+              backgroundColor: ks.tx,
+              foregroundColor: ks.bg,
+              minimumSize: const Size(double.infinity, 48),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            icon: const Icon(LucideIcons.share, size: 20),
+            label: const Text('Send Wi-Fi details'),
+          ),
+        ],
+      ),
+    ]);
+  }
+
+  List<Widget> _empty(KeystoneColors ks) {
+    if (widget.loading) {
+      return [
+        gap(24),
+        Text('Reading the Wi-Fi settings…', style: KeystoneType.body(ks.mu)),
+      ];
+    }
+    if (widget.failed) {
+      return [
+        KsNote(
+          "Couldn't read the Wi-Fi settings.",
+          action: 'Try again',
+          onAction: widget.onTryAgain,
+        ),
+      ];
+    }
+    return const [KsNote("This router doesn't have a Wi-Fi network set up.")];
+  }
+
+  Widget _topBar(KeystoneColors ks) => Row(
+    children: [
+      Expanded(
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            onPressed: widget.onRouterMenu,
+            iconAlignment: IconAlignment.end,
+            icon: Icon(LucideIcons.chevronDown, size: 20, color: ks.mu),
+            label: Text(
+              widget.routerName,
+              maxLines: 1,
+              overflow: TextOverflow.fade,
+              style: KeystoneType.bodyStrong(ks.tx).copyWith(fontSize: 17),
+            ),
+          ),
+        ),
+      ),
+      IconButton(
+        tooltip: 'Settings',
+        onPressed: widget.onSettings,
+        icon: Icon(LucideIcons.settings, color: ks.mu, size: 22),
+      ),
+    ],
+  );
+}
+
+Future<bool> askTurnOff(
+  BuildContext context, {
+  required String title,
+  required String body,
+}) async {
+  final ks = context.ks;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      backgroundColor: ks.sheet,
+      title: Text(title, style: KeystoneType.sheetTitle(ks.tx)),
+      content: Text(body, style: KeystoneType.body(ks.tx2)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c, false),
+          child: Text('Keep on', style: KeystoneType.body(ks.tx)),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(c, true),
+          child: Text('Turn off', style: KeystoneType.body(ks.bad)),
+        ),
       ],
     ),
   );
+  return ok == true;
 }

@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/models/router_lights.dart';
-import 'package:yet_another_luci_app/screens/router/light_meanings.dart';
-import 'package:yet_another_luci_app/screens/router/router_view.dart';
-import 'package:yet_another_luci_app/widgets/keystone/speed_chart.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/screens/router/router_lights.dart';
+import 'package:keystone/screens/router/light_meanings.dart';
+import 'package:keystone/screens/router/router_view.dart';
+import 'package:keystone/widgets/keystone/speed_chart.dart';
 
 const _lit = RouterLights([
   LightColor.green,
@@ -19,6 +20,7 @@ Future<List<String>> _pump(
   WidgetTester t, {
   RouterLights lights = _lit,
   double textScale = 1,
+  String? note,
 }) async {
   final calls = <String>[];
   t.view.physicalSize = const Size(390, 844);
@@ -26,7 +28,7 @@ Future<List<String>> _pump(
   addTearDown(t.view.reset);
   await t.pumpWidget(
     MaterialApp(
-      theme: KeystoneTheme.buildLightTheme(),
+      theme: keystoneLight(),
       builder: (c, child) => MediaQuery(
         data: MediaQuery.of(
           c,
@@ -39,6 +41,7 @@ Future<List<String>> _pump(
           model: 'Arcadyan AW1000',
           firmware: 'OpenWrt 25.12.5',
           upLine: 'Up 3 days · 48°C',
+          note: note,
           lights: lights,
           rows: lightMeanings(
             lights,
@@ -59,7 +62,12 @@ Future<List<String>> _pump(
             ),
             RouterGauge('Memory', '180 MB of 512 MB', 0.35),
           ],
-          temps: const [('Processor', '52°C'), ('Wi-Fi 5 GHz', '61°C')],
+          temps: const [
+            ('Processor', '52°C'),
+            ('Wi-Fi 5 GHz', '61°C'),
+            ('Modem', '82°C'),
+            ('Network engine', '93°C'),
+          ],
           storage: const [
             RouterGauge('On the router', '40 MB of 96 MB', 0.42),
             RouterGauge(
@@ -80,6 +88,16 @@ Future<List<String>> _pump(
 }
 
 void main() {
+  testWidgets('temperatures turn amber when warm and red when hot', (t) async {
+    await _pump(t);
+    await t.scrollUntilVisible(find.text('93°C'), 200);
+    const ks = KeystoneColors.light;
+    Color? of(String s) => t.widget<Text>(find.text(s)).style?.color;
+    expect(of('61°C'), ks.mu);
+    expect(of('82°C'), ks.warnTx);
+    expect(of('93°C'), ks.bad);
+  });
+
   testWidgets('the router and what its lights say', (t) async {
     await _pump(t);
     expect(find.text('AW1000'), findsOneWidget);
@@ -88,6 +106,11 @@ void main() {
     expect(find.text('What the lights say'), findsOneWidget);
     expect(find.text('No 5G here, using LTE'), findsOneWidget);
     expect(find.text('Good · 73%'), findsOneWidget);
+  });
+
+  testWidgets('a note sits under the header', (t) async {
+    await _pump(t, note: 'Last seen 5 minutes ago');
+    expect(find.text('Last seen 5 minutes ago'), findsOneWidget);
   });
 
   testWidgets('unreadable lights say so instead of guessing', (t) async {

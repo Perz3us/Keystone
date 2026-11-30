@@ -1,17 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import 'dart:convert';
 
 enum SpeedPhase { starting, ping, download, upload, done, failed }
 
-double _mbps(Object? bytesPerSecond) =>
-    bytesPerSecond is num ? bytesPerSecond * 8 / 1e6 : 0;
+String? _str(Object? value) => value is String ? value : null;
 
-double? _num(Object? v) => v is num ? v.toDouble() : null;
+double? _num(Object? value) => value is num ? value.toDouble() : null;
+
+Map<String, Object?>? _map(Object? value) =>
+    value is Map ? Map<String, Object?>.from(value) : null;
+
+double? _mbps(Object? bandwidth) {
+  final bytes = _num(bandwidth);
+  return bytes == null ? null : bytes * 8 / 1e6;
+}
 
 class SpeedTestProgress {
   const SpeedTestProgress({
     this.phase = SpeedPhase.starting,
-    this.liveMbps = 0,
-    this.progress = 0,
+    this.liveMbps,
+    this.progress,
     this.pingMs,
     this.jitterMs,
     this.downMbps,
@@ -19,20 +28,20 @@ class SpeedTestProgress {
     this.packetLoss,
     this.isp,
     this.server,
-    this.resultUrl,
-    this.error,
     this.externalIp,
-    this.downSamples = const [],
-    this.upSamples = const [],
+    this.resultUrl,
     this.downLoadedPingMs,
     this.upLoadedPingMs,
+    this.downSamples = const <double>[],
+    this.upSamples = const <double>[],
+    this.error,
   });
 
+  static const int maxSamples = 60;
+
   final SpeedPhase phase;
-
-  final double liveMbps;
-
-  final double progress;
+  final double? liveMbps;
+  final double? progress;
   final double? pingMs;
   final double? jitterMs;
   final double? downMbps;
@@ -40,115 +49,122 @@ class SpeedTestProgress {
   final double? packetLoss;
   final String? isp;
   final String? server;
-  final String? resultUrl;
-  final String? error;
-
   final String? externalIp;
-
-  final List<double> downSamples;
-  final List<double> upSamples;
-
+  final String? resultUrl;
   final double? downLoadedPingMs;
   final double? upLoadedPingMs;
+  final List<double> downSamples;
+  final List<double> upSamples;
+  final String? error;
 
-  static const maxSamples = 60;
+  bool get running =>
+      phase == SpeedPhase.starting ||
+      phase == SpeedPhase.ping ||
+      phase == SpeedPhase.download ||
+      phase == SpeedPhase.upload;
 
-  bool get running => phase != SpeedPhase.done && phase != SpeedPhase.failed;
+  SpeedTestProgress failedWith(String message) => SpeedTestProgress(
+    phase: SpeedPhase.failed,
+    liveMbps: liveMbps,
+    progress: progress,
+    pingMs: pingMs,
+    jitterMs: jitterMs,
+    downMbps: downMbps,
+    upMbps: upMbps,
+    isp: isp,
+    server: server,
+    externalIp: externalIp,
+    downSamples: downSamples,
+    upSamples: upSamples,
+    error: message,
+  );
 
-  static SpeedTestProgress parse(String output, {String errors = ''}) {
-    final p = _parse(output);
-    if (!p.running) return p;
-    for (final line in errors.split('\n').map((l) => l.trim())) {
-      if (line.isEmpty) continue;
-      Object? j;
-      try {
-        j = jsonDecode(line);
-      } catch (_) {
-        if (p.phase == SpeedPhase.starting) {
-          return SpeedTestProgress(phase: SpeedPhase.failed, error: line);
-        }
-        continue;
-      }
-      if (j is Map && j['type'] == 'log' && j['level'] == 'error') {
-        return SpeedTestProgress(
-          phase: SpeedPhase.failed,
-          error: j['message']?.toString(),
-        );
-      }
-    }
-    return p;
+  static List<double> _thin(List<double> values) {
+    if (values.length <= maxSamples) return values;
+    final last = values.length - 1;
+    return <double>[
+      for (var i = 0; i < maxSamples; i++)
+        values[(i * last / (maxSamples - 1)).round()],
+    ];
   }
 
-  static SpeedTestProgress _parse(String output) {
-    var phase = SpeedPhase.starting;
-    var live = 0.0, progress = 0.0;
-    double? ping, jitter, down, up, loss;
-    String? isp, server, url, error, ip;
-    double? downLoaded, upLoaded;
-    final downs = <double>[], ups = <double>[];
-
+  static SpeedTestProgress parse(String output, {String? errors}) {
     final lines = output.split('\n');
-    final complete = output.endsWith('\n')
-        ? lines
-        : lines.take(lines.length - 1);
-    for (final line
-        in complete.map((l) => l.trim()).where((l) => l.isNotEmpty)) {
-      Object? j;
+    if (!output.endsWith('\n')) lines.removeLast();
+    var phase = SpeedPhase.starting;
+    double? live, progress, ping, jitter, down, up, loss, downLoaded, upLoaded;
+    String? isp, server, ip, url, failure;
+    final downSamples = <double>[];
+    final upSamples = <double>[];
+    var finished = false;
+
+    for (final line in lines) {
+      final Map<String, Object?>? row;
       try {
-        j = jsonDecode(line);
+        row = _map(jsonDecode(line));
       } catch (_) {
         continue;
       }
-      if (j is! Map) continue;
-      String? where(Object? s) {
-        if (s is! Map) return null;
-        return [s['name'], s['location']].whereType<String>().join(' · ');
-      }
-
-      switch (j['type']) {
+      if (row == null) continue;
+      switch (row['type']) {
         case 'testStart':
-          isp = j['isp']?.toString();
-          server = where(j['server']);
-          ip = j['interface']?['externalIp']?.toString();
+          isp = _str(row['isp']) ?? isp;
+          server = _serverName(_map(row['server'])) ?? server;
+          ip = _str(_map(row['interface'])?['externalIp']) ?? ip;
         case 'ping':
+          final reading = _map(row['ping']);
           phase = SpeedPhase.ping;
-          ping = _num(j['ping']?['latency']) ?? ping;
-          jitter = _num(j['ping']?['jitter']) ?? jitter;
-          progress = _num(j['ping']?['progress']) ?? 0;
+          ping = _num(reading?['latency']) ?? ping;
+          jitter = _num(reading?['jitter']) ?? jitter;
+          progress = _num(reading?['progress']);
         case 'download':
+          final reading = _map(row['download']);
           phase = SpeedPhase.download;
-          live = _mbps(j['download']?['bandwidth']);
-          down = live;
-          downs.add(live);
-          downLoaded = _num(j['download']?['latency']?['iqm']) ?? downLoaded;
-          progress = _num(j['download']?['progress']) ?? 0;
+          live = _mbps(reading?['bandwidth']);
+          down = live ?? down;
+          if (live != null) downSamples.add(live);
+          downLoaded = _num(_map(reading?['latency'])?['iqm']) ?? downLoaded;
+          progress = _num(reading?['progress']);
         case 'upload':
+          final reading = _map(row['upload']);
           phase = SpeedPhase.upload;
-          live = _mbps(j['upload']?['bandwidth']);
-          up = live;
-          ups.add(live);
-          upLoaded = _num(j['upload']?['latency']?['iqm']) ?? upLoaded;
-          progress = _num(j['upload']?['progress']) ?? 0;
+          live = _mbps(reading?['bandwidth']);
+          up = live ?? up;
+          if (live != null) upSamples.add(live);
+          upLoaded = _num(_map(reading?['latency'])?['iqm']) ?? upLoaded;
+          progress = _num(reading?['progress']);
         case 'result':
+          final pingRow = _map(row['ping']);
+          final downRow = _map(row['download']);
+          final upRow = _map(row['upload']);
           phase = SpeedPhase.done;
-          ping = _num(j['ping']?['latency']) ?? ping;
-          jitter = _num(j['ping']?['jitter']) ?? jitter;
-          down = _mbps(j['download']?['bandwidth']);
-          up = _mbps(j['upload']?['bandwidth']);
-          loss = _num(j['packetLoss']);
-          isp = j['isp']?.toString() ?? isp;
-          server = where(j['server']) ?? server;
-          url = j['result']?['url']?.toString();
-          ip = j['interface']?['externalIp']?.toString() ?? ip;
-          downLoaded = _num(j['download']?['latency']?['iqm']) ?? downLoaded;
-          upLoaded = _num(j['upload']?['latency']?['iqm']) ?? upLoaded;
+          ping = _num(pingRow?['latency']) ?? ping;
+          jitter = _num(pingRow?['jitter']) ?? jitter;
+          down = _mbps(downRow?['bandwidth']) ?? down;
+          up = _mbps(upRow?['bandwidth']) ?? up;
+          loss = _num(row['packetLoss']);
+          isp = _str(row['isp']) ?? isp;
+          server = _serverName(_map(row['server'])) ?? server;
+          url = _str(_map(row['result'])?['url']);
+          ip = _str(_map(row['interface'])?['externalIp']) ?? ip;
+          downLoaded = _num(_map(downRow?['latency'])?['iqm']) ?? downLoaded;
+          upLoaded = _num(_map(upRow?['latency'])?['iqm']) ?? upLoaded;
           progress = 1;
-        case 'log' when j['level'] == 'error':
-          phase = SpeedPhase.failed;
-          error = j['message']?.toString();
+          live = null;
+        case 'log':
+          if (row['level'] == 'error') {
+            failure = row['message']?.toString() ?? 'The test failed.';
+            finished = true;
+          }
       }
-      if (phase == SpeedPhase.failed) break;
+      if (finished) break;
     }
+
+    if (failure == null && phase != SpeedPhase.done && errors != null) {
+      failure = _errorFrom(errors, phase);
+    }
+    if (failure != null) phase = SpeedPhase.failed;
+
     return SpeedTestProgress(
       phase: phase,
       liveMbps: live,
@@ -160,20 +176,39 @@ class SpeedTestProgress {
       packetLoss: loss,
       isp: isp,
       server: server,
-      resultUrl: url,
-      error: error,
       externalIp: ip,
-      downSamples: _thin(downs),
-      upSamples: _thin(ups),
+      resultUrl: url,
       downLoadedPingMs: downLoaded,
       upLoadedPingMs: upLoaded,
+      downSamples: _thin(downSamples),
+      upSamples: _thin(upSamples),
+      error: failure,
     );
   }
 
-  static List<double> _thin(List<double> v) {
-    if (v.length <= maxSamples) return v;
-    final step = v.length / maxSamples;
-    return [for (var i = 0; i < maxSamples; i++) v[(i * step).floor()]];
+  static String? _serverName(Map<String, Object?>? server) {
+    final name = server?['name'];
+    if (name is! String) return null;
+    final place = server?['location'];
+    return place is String && place.isNotEmpty ? '$name · $place' : name;
+  }
+
+  static String? _errorFrom(String errors, SpeedPhase phase) {
+    for (final raw in errors.split('\n')) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      Map<String, Object?>? row;
+      try {
+        row = _map(jsonDecode(line));
+      } catch (_) {
+        if (phase == SpeedPhase.starting) return line;
+        continue;
+      }
+      if (row != null && row['type'] == 'log' && row['level'] == 'error') {
+        return row['message']?.toString() ?? 'The test failed.';
+      }
+    }
+    return null;
   }
 }
 
@@ -184,27 +219,37 @@ class SpeedResult {
     required this.upMbps,
     this.pingMs,
     this.server,
+    this.routerId,
   });
+
+  factory SpeedResult.fromJson(Map<String, Object?> json) {
+    final stamp = json['at'];
+    final when = stamp is int
+        ? DateTime.fromMillisecondsSinceEpoch(stamp)
+        : DateTime.parse(stamp as String);
+    return SpeedResult(
+      at: when,
+      downMbps: _num(json['down']) ?? 0,
+      upMbps: _num(json['up']) ?? 0,
+      pingMs: _num(json['ping']),
+      server: _str(json['server']),
+      routerId: _str(json['router']),
+    );
+  }
 
   final DateTime at;
   final double downMbps;
   final double upMbps;
   final double? pingMs;
   final String? server;
+  final String? routerId;
 
-  Map<String, Object?> toJson() => {
+  Map<String, Object?> toJson() => <String, Object?>{
     'at': at.toIso8601String(),
     'down': downMbps,
     'up': upMbps,
     'ping': pingMs,
     'server': server,
+    'router': routerId,
   };
-
-  factory SpeedResult.fromJson(Map<String, Object?> j) => SpeedResult(
-    at: DateTime.parse(j['at']! as String),
-    downMbps: (j['down']! as num).toDouble(),
-    upMbps: (j['up']! as num).toDouble(),
-    pingMs: (j['ping'] as num?)?.toDouble(),
-    server: j['server'] as String?,
-  );
 }

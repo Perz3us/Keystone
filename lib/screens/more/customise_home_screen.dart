@@ -2,12 +2,15 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/modules/core/luci_module_registry.dart';
-import 'package:yet_another_luci_app/screens/home/home_prefs.dart';
-import 'package:yet_another_luci_app/utils/client_naming_helper.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/core/model/devices.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/modules/features.dart';
+import 'package:keystone/screens/devices/device_client.dart';
+import 'package:keystone/screens/home/home_prefs.dart';
+import 'package:keystone/utils/client_naming_helper.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class CustomiseHomeScreen extends ConsumerWidget {
   const CustomiseHomeScreen({super.key});
@@ -180,12 +183,11 @@ class CustomiseHomeScreen extends ConsumerWidget {
   }
 
   static bool _hasModem(WidgetRef ref) {
-    final caps = ref.watch(appStateProvider).capabilities;
-    return ['noobwrt_modem', 'noobwrt_cellular'].any(
-      (id) =>
-          LuciModuleRegistry.instance.getModule(id)?.isAvailableOn(caps) ??
-          false,
-    );
+    final caps = ref.watch(capsProvider).valueOrNull?.info;
+    return [
+      'noobwrt_modem',
+      'noobwrt_cellular',
+    ].any((id) => featureShown(id, caps));
   }
 
   static Widget _besideChips(
@@ -221,7 +223,6 @@ class CustomiseHomeScreen extends ConsumerWidget {
               for (final i in SignalItem.values)
                 KsChip(
                   _itemName(i),
-                  many: true,
                   selected: chosen.contains(i),
                   onTap: tap(i),
                 ),
@@ -242,14 +243,20 @@ class CustomiseHomeScreen extends ConsumerWidget {
     SignalItem.width => 'Total width',
   };
 
+  static List<Device> _known(T Function<T>(ProviderListenable<T>) read) => [
+    for (final d
+        in read(
+              allDevicesProvider(read(activeRouterIdProvider)),
+            ).valueOrNull?.data?.devices ??
+            const <Device>[])
+      if ((d.mac ?? '').isNotEmpty) d,
+  ];
+
   static List<String> _pinnedNames(WidgetRef ref, List<String> macs) {
-    final clients = ref.watch(appStateProvider).clients;
+    final clients = _known(ref.watch);
     return [
       for (final m in macs)
-        clients
-                .where((c) => c.macAddress.toLowerCase() == m)
-                .firstOrNull
-                ?.displayName ??
+        clients.where((c) => macKey(c.mac) == m).firstOrNull?.shownName ??
             m.toUpperCase(),
     ];
   }
@@ -259,10 +266,10 @@ class CustomiseHomeScreen extends ConsumerWidget {
     WidgetRef ref,
     HomePrefs p,
   ) async {
-    final clients = [...ref.read(appStateProvider).clients]
+    final clients = [..._known(ref.read)]
       ..sort((a, b) {
-        if (a.isConnected != b.isConnected) return a.isConnected ? -1 : 1;
-        return a.displayName.compareTo(b.displayName);
+        if (a.isOn != b.isOn) return a.isOn ? -1 : 1;
+        return a.shownName.compareTo(b.shownName);
       });
     final chosen = [...p.pinned];
     final done = await ksSheet<bool>(
@@ -291,7 +298,7 @@ class CustomiseHomeScreen extends ConsumerWidget {
                   children: [
                     for (final c in clients)
                       () {
-                        final mac = c.macAddress.toLowerCase();
+                        final mac = macKey(c.mac);
                         final on = chosen.contains(mac);
                         final full = chosen.length >= p.deviceCount;
                         final tap = on || !full
@@ -315,7 +322,7 @@ class CustomiseHomeScreen extends ConsumerWidget {
                                 child: Row(
                                   children: [
                                     Icon(
-                                      ClientNamingHelper.getDeviceIcon(c),
+                                      clientIcon(c),
                                       size: 20,
                                       color: tap == null ? ks.mu : ks.tx2,
                                     ),
@@ -326,7 +333,7 @@ class CustomiseHomeScreen extends ConsumerWidget {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Text(
-                                            c.displayName,
+                                            c.shownName,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: KeystoneType.body(
@@ -334,9 +341,7 @@ class CustomiseHomeScreen extends ConsumerWidget {
                                             ),
                                           ),
                                           Text(
-                                            c.isConnected
-                                                ? 'Online'
-                                                : 'Offline',
+                                            c.isOn ? 'Online' : 'Offline',
                                             style: KeystoneType.caption(ks.mu),
                                           ),
                                         ],
@@ -344,8 +349,8 @@ class CustomiseHomeScreen extends ConsumerWidget {
                                     ),
                                     Icon(
                                       on
-                                          ? Icons.check_circle_rounded
-                                          : Icons.circle_outlined,
+                                          ? LucideIcons.circleCheck
+                                          : LucideIcons.circle,
                                       color: on
                                           ? ks.ac
                                           : (full ? ks.line : ks.mu),

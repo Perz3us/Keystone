@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "d1a9c004",
+  "data": {
+    "output": "Server:\t\t127.0.0.1\nAddress:\t127.0.0.1:53\n\nNon-authoritative answer:\nName:\texample.lan\nAddress: 192.168.50.10\n\nName:\texample.lan\nAddress: fd00::50\n",
+    "code": 0
+  }
+}

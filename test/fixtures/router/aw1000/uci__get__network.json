@@ -1,0 +1,69 @@
+{
+ "values": {
+  "loopback": {
+   ".anonymous": false,
+   ".type": "interface",
+   ".name": "loopback",
+   ".index": 0,
+   "device": "lo",
+   "proto": "static",
+   "ipaddr": [
+    "127.0.0.1/8"
+   ]
+  },
+  "globals": {
+   ".anonymous": false,
+   ".type": "globals",
+   ".name": "globals",
+   ".index": 1,
+   "dhcp_default_duid": "00045b0f7d89bb2f47e39a5d49553790d42f",
+   "ula_prefix": "fd00:1234:5678::/48",
+   "packet_steering": "2"
+  },
+  "cfg030f15": {
+   ".anonymous": true,
+   ".type": "device",
+   ".name": "cfg030f15",
+   ".index": 2,
+   "name": "br-lan",
+   "type": "bridge",
+   "ports": "lan1 lan2 lan3 lan4 wan"
+  },
+  "lan": {
+   ".anonymous": false,
+   ".type": "interface",
+   ".name": "lan",
+   ".index": 3,
+   "device": "br-lan",
+   "proto": "static",
+   "ipaddr": [
+    "192.168.1.1/24"
+   ],
+   "ip6assign": "60"
+  },
+  "modem": {
+   ".anonymous": false,
+   ".type": "interface",
+   ".name": "modem",
+   ".index": 4,
+   "apn": "internet",
+   "metric": "100",
+   "modem_path": "4-1",
+   "proto": "qmiraw",
+   "device": "/dev/cdc-wdm0",
+   "pdptype": "ipv4",
+   "auth": "none",
+   "devpath": "/sys/devices/platform/soc@0/8cf8800.usb/8c00000.usb/xhci-hcd.2.auto/usb4/4-1/4-1:1.4",
+   "modem_imei": "350000000000001"
+  },
+  "openvpn": {
+   ".anonymous": false,
+   ".type": "interface",
+   ".name": "openvpn",
+   ".index": 5,
+   "proto": "none",
+   "device": "tun0",
+   "metric": "110"
+  }
+ }
+}

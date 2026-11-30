@@ -2,323 +2,183 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/l10n/app_localizations.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/models/client.dart';
-import 'package:yet_another_luci_app/models/router_capabilities.dart';
-import 'package:yet_another_luci_app/modules/firewall_security/models/firewall_info.dart';
-import 'package:yet_another_luci_app/modules/firewall_security/utils/firewall_validator.dart';
-import 'package:yet_another_luci_app/utils/client_naming_helper.dart';
-import 'package:yet_another_luci_app/utils/self_device_guard.dart';
+import 'package:keystone/modules/firewall_security/firewall_checks.dart';
+import 'package:keystone/modules/firewall_security/firewall_config.dart';
+import 'package:keystone/modules/firewall_security/firewall_writer.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
-enum PortForwardPreset { plex, minecraft, webServer, custom }
+enum _Preset { plex, minecraft, web, custom }
 
-class AddPortForwardDialog extends ConsumerStatefulWidget {
-  const AddPortForwardDialog({super.key});
+const _protoOptions = [
+  ('tcp', 'TCP'),
+  ('udp', 'UDP'),
+  ('tcp udp', 'TCP and UDP'),
+];
 
-  static Future<bool?> show(BuildContext context) =>
-      ksFormRoute<bool>(context, const AddPortForwardDialog());
+String _protoLabel(String proto) => switch (proto) {
+  'tcp' => 'TCP',
+  'udp' => 'UDP',
+  _ => 'TCP and UDP',
+};
+
+const _portHelp = 'Use a port like 8080, or a range like 8000-8010.';
+
+class QuickForwardDialog extends ConsumerStatefulWidget {
+  const QuickForwardDialog({super.key, required this.config});
+
+  final FirewallConfig config;
+
+  static Future<bool?> show(BuildContext context, FirewallConfig config) =>
+      ksFormRoute<bool>(context, QuickForwardDialog(config: config));
 
   @override
-  ConsumerState<AddPortForwardDialog> createState() =>
-      _AddPortForwardDialogState();
+  ConsumerState<QuickForwardDialog> createState() => _QuickForwardState();
 }
 
-class _AddPortForwardDialogState extends ConsumerState<AddPortForwardDialog> {
-  final _formKey = GlobalKey<FormState>();
-
-  PortForwardPreset _selectedPreset = PortForwardPreset.plex;
-  bool _useManualIp = false;
-
-  Client? _selectedClient;
-  final _manualIpController = TextEditingController();
-  final _customServiceNameController = TextEditingController();
-  final _customExternalPortController = TextEditingController();
-  final _customInternalPortController = TextEditingController();
-  String _customProto = 'tcp';
-
-  bool _isSubmitting = false;
-  String? _validationError;
-
-  @override
-  void initState() {
-    super.initState();
-    final appState = ref.read(appStateProvider);
-    final clients = appState.clients;
-    final validClients = clients
-        .where((c) => FirewallValidator.isValidIpv4(c.ipAddress))
-        .toList();
-
-    if (validClients.isNotEmpty) {
-      _selectedClient = validClients.first;
-      _useManualIp = false;
-    } else {
-      _useManualIp = true;
-    }
-  }
+class _QuickForwardState extends ConsumerState<QuickForwardDialog>
+    with FirewallFormState<QuickForwardDialog> {
+  final _form = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _port = TextEditingController();
+  final _devicePort = TextEditingController();
+  final _address = TextEditingController();
+  _Preset _preset = _Preset.plex;
+  String _proto = 'tcp';
+  bool _typed = false;
+  String? _picked;
 
   @override
   void dispose() {
-    _manualIpController.dispose();
-    _customServiceNameController.dispose();
-    _customExternalPortController.dispose();
-    _customInternalPortController.dispose();
+    _name.dispose();
+    _port.dispose();
+    _devicePort.dispose();
+    _address.dispose();
     super.dispose();
   }
 
-  String _getPresetName(AppLocalizations? loc, PortForwardPreset preset) {
-    switch (preset) {
-      case PortForwardPreset.plex:
-        return loc?.firewallWizardPresetPlex ?? 'Plex Media Server';
-      case PortForwardPreset.minecraft:
-        return loc?.firewallWizardPresetMinecraft ?? 'Minecraft Server';
-      case PortForwardPreset.webServer:
-        return loc?.firewallWizardPresetWebServer ?? 'Web Server (HTTP/HTTPS)';
-      case PortForwardPreset.custom:
-        return loc?.firewallWizardPresetCustom ?? 'Custom Service';
-    }
+  (String, String, String) _info() {
+    final t = firewallText(context);
+    return switch (_preset) {
+      _Preset.plex => (t?.presetPlex ?? 'Plex Media Server', '32400', 'tcp'),
+      _Preset.minecraft => (
+        t?.presetMinecraft ?? 'Minecraft server',
+        '25565',
+        'tcp udp',
+      ),
+      _Preset.web => (t?.presetWeb ?? 'Website (HTTP/HTTPS)', '80,443', 'tcp'),
+      _Preset.custom => (
+        t?.presetOther ?? 'Something else',
+        _port.text.trim(),
+        _proto,
+      ),
+    };
   }
 
-  String _getServiceName(AppLocalizations? loc) {
-    if (_selectedPreset == PortForwardPreset.custom) {
-      final customName = _customServiceNameController.text.trim();
-      return customName.isNotEmpty
-          ? customName
-          : (loc?.firewallWizardPresetCustom ?? 'Custom Service');
+  Future<void> _submit(List<DeviceChoice> devices) async {
+    if (!(_form.currentState?.validate() ?? false)) return;
+    final t = firewallText(context);
+    if (!canEdit) {
+      return refuse(
+        t?.readOnly ??
+            'This router account can only view settings, not change them.',
+      );
     }
-    return _getPresetName(loc, _selectedPreset);
-  }
-
-  String _getExternalPort() {
-    switch (_selectedPreset) {
-      case PortForwardPreset.plex:
-        return '32400';
-      case PortForwardPreset.minecraft:
-        return '25565';
-      case PortForwardPreset.webServer:
-        return '80,443';
-      case PortForwardPreset.custom:
-        return _customExternalPortController.text.trim();
+    DeviceChoice? device;
+    var ip = _address.text.trim();
+    if (devices.isNotEmpty && !_typed) {
+      device = devices.firstWhere(
+        (d) => d.ip == _picked,
+        orElse: () => devices.first,
+      );
+      ip = device.ip;
     }
-  }
-
-  String _getInternalPort() {
-    switch (_selectedPreset) {
-      case PortForwardPreset.plex:
-        return '32400';
-      case PortForwardPreset.minecraft:
-        return '25565';
-      case PortForwardPreset.webServer:
-        return '80,443';
-      case PortForwardPreset.custom:
-        final internal = _customInternalPortController.text.trim();
-        return internal.isNotEmpty
-            ? internal
-            : _customExternalPortController.text.trim();
+    if (!isIpv4(ip)) {
+      return refuse('Please select or enter a valid IPv4 address.');
     }
-  }
-
-  String _getProtocol() {
-    switch (_selectedPreset) {
-      case PortForwardPreset.plex:
-        return 'tcp';
-      case PortForwardPreset.minecraft:
-        return 'tcp udp';
-      case PortForwardPreset.webServer:
-        return 'tcp';
-      case PortForwardPreset.custom:
-        return _customProto;
-    }
-  }
-
-  String? _getTargetIp() {
-    if (_useManualIp) {
-      return _manualIpController.text.trim();
-    }
-    return _selectedClient?.ipAddress.trim();
-  }
-
-  String _getTargetDeviceDisplayName() {
-    if (_useManualIp) {
-      return _manualIpController.text.trim();
-    }
-    if (_selectedClient != null) {
-      return _selectedClient!.displayName;
-    }
-    return 'Device';
-  }
-
-  Future<void> _handleSubmit() async {
-    final loc = AppLocalizations.of(context);
-    setState(() => _validationError = null);
-
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
-
-    final appState = ref.read(appStateProvider);
-    final canModify = appState.capabilities?.canModifyFirewall ?? true;
-    if (!canModify) {
-      setState(() {
-        _validationError =
-            loc?.firewallReadOnlyNotice ??
-            'Read-only access: Changes cannot be applied on this router account.';
-      });
-      return;
-    }
-
-    final targetIp = _getTargetIp();
-    if (targetIp == null || !FirewallValidator.isValidIpv4(targetIp)) {
-      setState(() {
-        _validationError = 'Please select or enter a valid IPv4 address.';
-      });
-      return;
-    }
-
-    final externalPort = _getExternalPort();
-    final internalPort = _getInternalPort();
-    final proto = _getProtocol();
-    final serviceName = _getServiceName(loc);
-
-    final overview = FirewallOverview.fromUciData(
-      appState.dashboardData?['uciFirewallConfig'],
-      backend: appState.capabilities?.firewallBackend ?? FirewallBackend.fw4,
-      isReviewerMode: appState.reviewerModeEnabled,
-    );
-
-    final destZone = overview.primaryLanZoneName ?? 'lan';
-
-    final candidate = FirewallPortForwarding(
-      name: serviceName,
-      srcZone: 'wan',
-      srcPort: externalPort,
-      destZone: destZone,
-      destIp: targetIp,
-      destPort: internalPort,
+    final (label, port, proto) = _info();
+    final custom = _preset == _Preset.custom;
+    final name = custom ? _name.text.trim() : label;
+    final devicePort = _devicePort.text.trim();
+    final landing = custom && devicePort.isNotEmpty ? devicePort : port;
+    final dest = widget.config.primaryLanZone ?? 'lan';
+    final candidate = PortForward(
+      src: 'wan',
+      dest: dest,
+      srcPort: port,
       proto: proto,
-      target: 'DNAT',
-      enabled: true,
+      destIp: ip,
     );
-
-    final conflict = FirewallValidator.checkPortForwardConflict(
-      candidate,
-      overview.portForwards,
-    );
-    if (conflict.hasConflict) {
-      setState(() {
-        _validationError =
-            loc?.firewallConflictPortInUse ??
-            'This port is already being used by another rule.';
-      });
-      return;
+    if (conflictingForward(candidate, widget.config.forwards) != null) {
+      return refuse(t?.portTaken ?? 'Another rule already uses this port.');
     }
-
-    final customMgmtPorts = SelfDeviceGuard.getDiscoveredManagementPorts(
-      appState.selectedRouter?.id ?? appState.selectedRouter?.ipAddress,
-    );
-    final safety = FirewallValidator.checkManagementPortSafety(
-      candidate,
-      routerLanIp: appState.selectedRouter?.ipAddress,
-      customManagementPorts: customMgmtPorts,
-    );
-    if (safety.isUnsafe) {
-      setState(() {
-        _validationError =
-            loc?.firewallConflictManagementPort ??
-            'This port is reserved for router administration. Exposing it externally is not permitted.';
-      });
-      return;
+    if (exposesManagement(
+      devicePorts: landing,
+      destIp: ip,
+      managementPorts: await writer.managementPorts(),
+      routerHost: writer.routerHost,
+    )) {
+      return refuse(
+        t?.portAdmin ??
+            "The router uses this port for its own settings page, so it can't be opened to the internet.",
+      );
     }
-
-    setState(() => _isSubmitting = true);
-    try {
-      final success = await appState.addFirewallPortForward(candidate);
-      if (!mounted) return;
-
-      if (success) {
-        final deviceName = _getTargetDeviceDisplayName();
-        ksSay(
-          context,
-          loc?.firewallSuccessPortOpened(
-                candidate.srcPort,
-                candidate.name,
-                deviceName,
-              ) ??
-              'Port ${candidate.srcPort} is now open for ${candidate.name} on $deviceName.',
-        );
-        Navigator.of(context).pop(true);
-      } else {
-        setState(() {
-          _isSubmitting = false;
-          _validationError = 'Failed to apply port forwarding rule.';
-        });
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isSubmitting = false;
-        _validationError = 'Error: $e';
-      });
-    }
+    final shown = device?.label ?? ip;
+    await save(
+      () => writer.addForward({
+        'name': name,
+        'src': 'wan',
+        'dest': dest,
+        'src_dport': port,
+        'dest_ip': ip,
+        'dest_port': landing,
+        'proto': proto,
+        'target': 'DNAT',
+        'enabled': '1',
+      }),
+      done:
+          t?.portOpened(port, name, shown) ??
+          'Port $port now reaches $name on $shown.',
+      failed: "Couldn't save the port forward.",
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final loc = AppLocalizations.of(context);
-    final ks = context.ks;
-    final appState = ref.watch(appStateProvider);
-    final validClients = appState.clients
-        .where((c) => FirewallValidator.isValidIpv4(c.ipAddress))
-        .toList();
-    final custom = _selectedPreset == PortForwardPreset.custom;
-
-    String? port(String? v, {bool optional = false}) {
-      final t = (v ?? '').trim();
-      if (t.isEmpty) return optional ? null : 'Enter a port.';
-      return FirewallValidator.parsePortRanges(t).isNotEmpty
-          ? null
-          : 'Use a port like 8080, or a range like 8000-8010.';
-    }
-
+    final t = firewallText(context);
+    final devices = watchDevices();
+    final custom = _preset == _Preset.custom;
+    final (_, ports, proto) = _info();
+    final listed = devices.isNotEmpty && !_typed;
     return KsFormPage(
       title: 'Open a port',
       subtitle: 'Let something on the internet reach one of your devices',
       action: 'Open',
-      busy: _isSubmitting,
-      formKey: _formKey,
-      onAction: _handleSubmit,
+      busy: busy,
+      formKey: _form,
+      onAction: () => _submit(devices),
       children: [
-        KsChoice<PortForwardPreset>(
+        KsChoice<_Preset>(
           label: 'For',
-          value: _selectedPreset,
+          value: _preset,
           options: [
-            for (final p in PortForwardPreset.values)
-              (p, _getPresetName(loc, p)),
+            (_Preset.plex, t?.presetPlex ?? 'Plex Media Server'),
+            (_Preset.minecraft, t?.presetMinecraft ?? 'Minecraft server'),
+            (_Preset.web, t?.presetWeb ?? 'Website (HTTP/HTTPS)'),
+            (_Preset.custom, t?.presetOther ?? 'Something else'),
           ],
-          onChanged: (v) => setState(() {
-            _selectedPreset = v;
-            _validationError = null;
-          }),
+          onChanged: (v) => setState(() => _preset = v),
         ),
-        if (!custom)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Text(
-              'Opens port ${_getExternalPort()} '
-              '(${_getProtocol().toUpperCase().replaceAll(' ', ' and ')}).',
-              style: KeystoneType.secondary(ks.mu),
+        if (!custom) ...[
+          const SizedBox(height: 12),
+          Text('Opens port $ports (${_protoLabel(proto)}).'),
+          if (_preset == _Preset.web)
+            const KsBanner(
+              'Anyone on the internet will be able to reach this web server.',
             ),
-          ),
-        if (_selectedPreset == PortForwardPreset.webServer)
-          const KsBanner(
-            'Anyone on the internet will be able to reach this web server.',
-          ),
-        if (custom) ...[
+        ] else ...[
           KsField(
             label: 'Name',
-            controller: _customServiceNameController,
+            controller: _name,
             hint: 'For example Camera',
             validator: (v) =>
                 (v ?? '').trim().isEmpty ? 'Give it a name.' : null,
@@ -329,76 +189,67 @@ class _AddPortForwardDialogState extends ConsumerState<AddPortForwardDialog> {
               Expanded(
                 child: KsField(
                   label: 'Outside port',
-                  controller: _customExternalPortController,
-                  keyboardType: TextInputType.number,
-                  validator: port,
+                  controller: _port,
+                  onChanged: (_) => setState(() {}),
+                  validator: (v) {
+                    final text = (v ?? '').trim();
+                    if (text.isEmpty) return 'Enter a port.';
+                    return validPorts(text) ? null : _portHelp;
+                  },
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: KsField(
                   label: 'Device port',
-                  controller: _customInternalPortController,
+                  controller: _devicePort,
                   hint: 'Same',
-                  keyboardType: TextInputType.number,
-                  validator: (v) => port(v, optional: true),
+                  validator: (v) {
+                    final text = (v ?? '').trim();
+                    return text.isEmpty || validPorts(text) ? null : _portHelp;
+                  },
                 ),
               ),
             ],
           ),
           KsChoice<String>(
             label: 'Kind of traffic',
-            value: _customProto,
-            options: const [
-              ('tcp', 'TCP'),
-              ('udp', 'UDP'),
-              ('tcp udp', 'TCP and UDP'),
-            ],
-            onChanged: (v) => setState(() => _customProto = v),
+            value: _proto,
+            options: _protoOptions,
+            onChanged: (v) => setState(() => _proto = v),
           ),
         ],
         const KsSection('To which device'),
-        if (validClients.isNotEmpty)
+        if (devices.isNotEmpty)
           KsChips<bool>(
             options: const [
               (false, 'A device here'),
               (true, 'Type an address'),
             ],
-            selected: _useManualIp,
-            onSelected: (v) => setState(() => _useManualIp = v),
+            selected: _typed,
+            onSelected: (v) => setState(() => _typed = v),
           ),
-        const SizedBox(height: 12),
-        if (!_useManualIp && validClients.isNotEmpty)
-          KsChoice<Client>(
+        if (listed)
+          KsChoice<String>(
             label: 'Device',
-            value: validClients.contains(_selectedClient)
-                ? _selectedClient!
-                : validClients.first,
-            options: [
-              for (final c in validClients)
-                (
-                  c,
-                  '${ClientNamingHelper.getDisplayName(c.macAddress, appState: appState, client: c)} · ${c.ipAddress}',
-                ),
-            ],
-            onChanged: (c) => setState(() => _selectedClient = c),
+            value: devices.any((d) => d.ip == _picked)
+                ? _picked!
+                : devices.first.ip,
+            options: [for (final d in devices) (d.ip, '${d.label} · ${d.ip}')],
+            onChanged: (v) => setState(() => _picked = v),
           )
         else
           KsField(
             label: 'Device address',
-            controller: _manualIpController,
+            controller: _address,
             hint: '192.168.1.100',
-            keyboardType: TextInputType.number,
             validator: (v) {
-              if (!_useManualIp) return null;
-              final t = (v ?? '').trim();
-              if (t.isEmpty) return 'Enter the device address.';
-              return FirewallValidator.isValidIpv4(t)
-                  ? null
-                  : 'Use an address like 192.168.1.100.';
+              final text = (v ?? '').trim();
+              if (text.isEmpty) return 'Enter the device address.';
+              return isIpv4(text) ? null : 'Use an address like 192.168.1.100.';
             },
           ),
-        if (_validationError != null) KsBanner(_validationError!, bad: true),
+        if (banner != null) KsBanner(banner!, bad: true),
       ],
     );
   }

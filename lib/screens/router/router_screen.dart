@@ -2,25 +2,30 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/modules/core/luci_module_registry.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/tools/tools_module.dart';
-import 'package:yet_another_luci_app/models/router_lights.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_metrics.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/modem/modem_screen.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/noob_rpc.dart';
-import 'package:yet_another_luci_app/modules/storage_monitoring/models/storage_info.dart';
-import 'package:yet_another_luci_app/modules/system_monitoring/models/system_metrics.dart';
-import 'package:yet_another_luci_app/modules/wireless_management/models/wireless_info.dart';
-import 'package:yet_another_luci_app/screens/home/home_status.dart';
-import 'package:yet_another_luci_app/screens/router/light_meanings.dart';
-import 'package:yet_another_luci_app/screens/router/logs_screen.dart';
-import 'package:yet_another_luci_app/screens/router/power_sheet.dart';
-import 'package:yet_another_luci_app/screens/router/router_view.dart';
-import 'package:yet_another_luci_app/screens/sign_in/sign_in_screen.dart';
-import 'package:yet_another_luci_app/screens/stats/wan_usage.dart';
-import 'package:yet_another_luci_app/utils/release_utils.dart';
+import 'package:keystone/core/model/enums.dart';
+import 'package:keystone/core/model/router_status.dart';
+import 'package:keystone/core/net/errors.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/core/source/source.dart';
+import 'package:keystone/core/reboot.dart';
+import 'package:keystone/core/reviewer.dart';
+import 'package:keystone/screens/router/router_lights.dart';
+import 'package:keystone/modules/features.dart';
+import 'package:keystone/modules/noobwrt/modem/modem_metrics.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
+import 'package:keystone/modules/noobwrt/tools/tools_module.dart';
+import 'package:keystone/screens/home/home_status.dart';
+import 'package:keystone/screens/router/light_meanings.dart';
+import 'package:keystone/screens/router/logs_screen.dart';
+import 'package:keystone/screens/router/power_sheet.dart';
+import 'package:keystone/screens/router/router_source.dart';
+import 'package:keystone/screens/router/router_view.dart';
+import 'package:keystone/screens/sign_in/sign_in_screen.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+
+const _lightsEvery = Duration(seconds: 10);
+const _keepSamples = 120;
 
 class RouterScreen extends ConsumerStatefulWidget {
   const RouterScreen({super.key});
@@ -30,198 +35,193 @@ class RouterScreen extends ConsumerStatefulWidget {
 }
 
 class _RouterScreenState extends ConsumerState<RouterScreen> {
-  Timer? _timer;
+  Timer? _lightsTimer;
+  String? _owner;
   RouterLights _lights = RouterLights.unlit;
-  ModemMetrics? _modem;
+  int? _signal;
+  String? _mode;
   String? _phone;
-  Map<String, dynamic>? _sysInfo;
-  final _cpu = <double>[];
-  final _mem = <double>[];
-  int _tick = 0;
-  Map<String, dynamic>? _recorded;
+  Reply<RouterStatus>? _seen;
+  List<double> _cpu = const [];
+  List<double> _mem = const [];
 
   @override
   void initState() {
     super.initState();
-    _load();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
-      _tick++;
-      _tick.isEven ? _load() : _sample();
-    });
-  }
-
-  Future<void> _sample() async {
-    try {
-      final info = await noobCall(ref.read(appStateProvider), 'system', 'info');
-      if (mounted) setState(() => _sysInfo = info);
-    } catch (_) {}
-  }
-
-  void _record(SystemMetrics m) {
-    if (m.totalMemoryBytes <= 0) return;
-    _cpu.add(m.cpuUsagePercent);
-    _mem.add(m.usedMemoryBytes / m.totalMemoryBytes * 100);
-    if (_cpu.length > 120) {
-      _cpu.removeAt(0);
-      _mem.removeAt(0);
-    }
+    ref.listenManual(visibleProvider, (_, _) => _syncTimer());
+    ref.listenManual(foregroundProvider, (_, _) => _syncTimer());
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _lightsTimer?.cancel();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    final app = ref.read(appStateProvider);
-    final lights = await const AppStateSignInBackend().readLights();
-    ModemMetrics? modem;
-    String? phone;
-    Map<String, dynamic>? sysInfo;
-    try {
-      sysInfo = await noobCall(app, 'system', 'info');
-    } catch (_) {}
-    try {
-      final files = await listModemMetrics(ref);
-      if (files.isNotEmpty) modem = await readModemMetrics(ref, files.first);
-    } catch (_) {}
-    try {
-      phone = (await noobCall(app, 'fxs', 'status'))['state']?.toString();
-    } catch (_) {}
-    if (!mounted) return;
-    setState(() {
-      _lights = lights;
-      _modem = modem;
-      _phone = phone;
-      _sysInfo = sysInfo ?? _sysInfo;
+  void _syncTimer() {
+    final active =
+        ref.read(foregroundProvider) &&
+        ref.read(visibleProvider).contains('router');
+    if (!active) {
+      _lightsTimer?.cancel();
+      _lightsTimer = null;
+      return;
+    }
+    if (_lightsTimer != null) return;
+    unawaited(_readExtras());
+    _refreshWifi();
+    _lightsTimer = Timer.periodic(_lightsEvery, (_) => _readExtras());
+  }
+
+  void _refreshWifi() => unawaited(
+    ref.read(wifiProvider(_owner).notifier).refresh().catchError((_) {}),
+  );
+
+  void _forget(String? id) {
+    _owner = id;
+    _seen = null;
+    _cpu = const [];
+    _mem = const [];
+    _lights = RouterLights.unlit;
+    _signal = null;
+    _mode = null;
+    _phone = null;
+    if (_lightsTimer == null) return;
+    scheduleMicrotask(() {
+      if (!mounted) return;
+      unawaited(_readExtras());
+      _refreshWifi();
     });
   }
 
+  Future<void> _readExtras() async {
+    final owner = _owner;
+    Future<void> guarded(Future<void> Function() job) async {
+      try {
+        await job();
+      } catch (_) {}
+    }
+
+    void keep(VoidCallback change) {
+      if (mounted && owner == _owner) setState(change);
+    }
+
+    await Future.wait([
+      guarded(() async {
+        final lights = await readRouterLights(ref.read(activeSessionProvider));
+        keep(() => _lights = lights);
+      }),
+      guarded(() async {
+        final files = await listModemMetrics(noobBus(ref));
+        if (files.isEmpty) return;
+        final metrics = await readModemMetrics(noobBus(ref), files.first);
+        final mode = metrics['mode']?.split('|').first.trim();
+        keep(() {
+          _signal = metrics.signalPercent;
+          _mode = mode;
+        });
+      }),
+      guarded(() async {
+        final reply = await noobCall(noobBus(ref), 'fxs', 'status');
+        final state = reply['state']?.toString();
+        keep(() => _phone = state);
+      }),
+    ]);
+  }
+
+  void _sample(Reply<RouterStatus> reply) {
+    _seen = reply;
+    final status = reply.data;
+    if (status == null || reply.same || reply.origin == Origin.cache) return;
+    final mem = memPercent(status);
+    if (mem == null) return;
+    List<double> push(List<double> old, double v) {
+      final next = [...old, v];
+      return next.length > _keepSamples
+          ? next.sublist(next.length - _keepSamples)
+          : next;
+    }
+
+    _cpu = push(_cpu, status.cpuPct ?? 0);
+    _mem = push(_mem, mem);
+  }
+
+  String? _noteFor(AsyncValue<Reply<RouterStatus>> async) {
+    final reply = async.valueOrNull;
+    if (async.hasError) {
+      final error = async.error;
+      final waiting =
+          reply == null &&
+          error is CoreError &&
+          error.kind == CoreErrorKind.sessionLost;
+      return waiting ? null : "Couldn't update. Pull down to try again.";
+    }
+    if (reply == null || reply.origin != Origin.cache) return null;
+    final age = DateTime.now().difference(reply.at).inSeconds;
+    return 'Last seen ${onlineFor(age)} ago';
+  }
+
+  Future<void> _refresh(String? id) async {
+    await Future.wait([
+      ref.read(routerStatusProvider(id).notifier).refresh().catchError((_) {}),
+      _readExtras(),
+    ]);
+  }
+
+  void _open(Widget screen) => Navigator.of(
+    context,
+  ).push(MaterialPageRoute<void>(builder: (_) => screen));
+
   @override
   Widget build(BuildContext context) {
-    final ks = context.ks;
-    final app = ref.watch(appStateProvider);
-    final data = app.dashboardData;
-    final board = data?['boardInfo'] as Map<String, dynamic>?;
-    final model = board?['model']?.toString();
-    final release = deriveDistributionInfo(board?['release'], model: model);
-    final metrics = SystemMetrics.fromSysInfo(
-      _sysInfo ?? data?['sysInfo'] as Map<String, dynamic>?,
-      boardInfo: board,
-      temperature: data?['temperature'],
+    final id = ref.watch(activeRouterIdProvider);
+    if (id != _owner) _forget(id);
+    final async = ref.watch(routerStatusProvider(id));
+    final wifi = ref.watch(wifiProvider(id)).valueOrNull?.data;
+    final reply = async.valueOrNull;
+    if (reply != null && !identical(reply, _seen)) _sample(reply);
+    final status = reply?.data;
+    final broken = reply?.errors ?? const <String, SectionError>{};
+    final saved = ref.watch(shownRouterProvider);
+    final model = status?.board?.model ?? saved?.model;
+    final tools = featureShown(
+      'noobwrt_tools',
+      ref.watch(capsProvider).valueOrNull?.info,
     );
-    if (!identical(_recorded, _sysInfo) && _sysInfo != null) {
-      _recorded = _sysInfo;
-      _record(metrics);
-    }
-    final temp = metrics.temperature?.mainTemperature;
-    final upLine = [
-      if (metrics.uptimeSeconds > 0) 'Up ${onlineFor(metrics.uptimeSeconds)}',
-      if (temp != null) '${temp.round()}°C',
-    ].join(' · ');
-    final root = (_sysInfo ?? data?['sysInfo'])?['root'];
-    final health = [
-      if (metrics.cpuUsagePercent > 0)
-        RouterGauge(
-          'Processor',
-          '${metrics.cpuUsagePercent.round()}% busy',
-          metrics.cpuUsagePercent / 100,
-          detail: metrics.load1m > 0
-              ? 'Load ${[metrics.load1m, metrics.load5m, metrics.load15m].map((l) => l.toStringAsFixed(2)).join(' · ')}'
-              : null,
-        ),
-      if (metrics.totalMemoryBytes > 0)
-        RouterGauge(
-          'Memory',
-          '${sizeWords(metrics.usedMemoryBytes)} of '
-              '${sizeWords(metrics.totalMemoryBytes)}',
-          metrics.usedMemoryBytes / metrics.totalMemoryBytes,
-        ),
-    ];
-    final sensors = metrics.temperature?.sensors ?? const [];
-    final temps = sensors.length > 1
-        ? temperatureGroups([
-            for (final t in sensors) ('${t.name} ${t.rawName}', t.value),
-          ])
-        : const <(String, String)>[];
-    final store = StorageOverview.fromRpcData(
-      data?['mountPoints'],
-      isReviewerMode: app.reviewerModeEnabled,
-    );
-    RouterGauge gauge(String label, int used, int total, {String? detail}) =>
-        RouterGauge(
-          label,
-          '${sizeWords(used)} of ${sizeWords(total)}',
-          total > 0 ? used / total : 0,
-          detail: detail,
-        );
-    final storage = <RouterGauge>[
-      if (store.inbuiltStorageTotalBytes > 0)
-        gauge(
-          'On the router',
-          store.inbuiltStorageUsedBytes,
-          store.inbuiltStorageTotalBytes,
-        )
-      else if (root is Map && (root['total'] as num? ?? 0) > 0)
-        gauge(
-          'On the router',
-          (root['used'] as num? ?? 0).toInt() * 1024,
-          (root['total'] as num).toInt() * 1024,
-        ),
-      for (final m in store.externalMounts)
-        gauge('Drive', m.usedBytes, m.sizeBytes, detail: m.mountPath),
-    ];
-    final wifiOn = WirelessOverview.fromDashboardData(
-      data,
-      isReviewerMode: app.reviewerModeEnabled,
-    ).radios.expand((r) => r.interfaces).where((i) => i.isEnabled).length;
-
-    return Scaffold(
-      backgroundColor: ks.bg,
-      appBar: AppBar(
-        backgroundColor: ks.bg,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: ks.tx,
-        titleSpacing: 0,
-        title: Text('Home', style: KeystoneType.body(ks.mu)),
-      ),
-      body: SafeArea(
-        top: false,
-        child: RouterView(
-          name: routerDisplayName(app.selectedRouter),
-          model: model ?? app.selectedRouter?.lastKnownModel,
-          firmware: release.version == 'N/A'
-              ? null
-              : '${release.distributionName} ${release.version}',
-          upLine: upLine.isEmpty ? null : upLine,
+    return VisibleWhile(
+      screen: 'router',
+      tab: ref.watch(rebootProvider) ? -1 : null,
+      child: KsPage(
+        title: 'Router',
+        back: 'Home',
+        body: RouterView(
+          name: targetDisplayName(saved),
+          model: model,
+          firmware: status == null ? null : firmwareOf(status, model),
+          upLine: status == null ? null : upLineOf(status),
           lights: _lights,
           rows: lightMeanings(
             _lights,
-            signalPercent: _modem?.signalPercent,
-            mode: _modem?['mode']?.split('|').first.trim(),
-            wifiNetworksOn: wifiOn,
+            signalPercent: _signal,
+            mode: _mode,
+            wifiNetworksOn: wifiOn(wifi),
             phoneState: _phone,
           ),
-          health: health,
-          temps: temps,
-          storage: storage,
-          cpuSamples: List.of(_cpu),
-          memSamples: List.of(_mem),
-          onLogs: () => Navigator.of(
-            context,
-          ).push(MaterialPageRoute(builder: (_) => const LogsScreen())),
+          onReboot: () => ref.read(rebootProvider.notifier).reboot(),
+          onNightLights: tools ? () => _open(const ToolsScreen()) : null,
+          health: status == null ? const [] : healthOf(status),
+          temps: status == null || broken.containsKey('temps')
+              ? const []
+              : tempRowsOf(status),
+          storage: status == null
+              ? const []
+              : storageOf(status, drives: !broken.containsKey('storage')),
+          cpuSamples: _cpu,
+          memSamples: _mem,
+          onLogs: () => _open(const LogsScreen()),
           onPowerOptions: () => showPowerSheet(context),
-          onReboot: () => app.reboot(context: context),
-          onNightLights:
-              LuciModuleRegistry.instance
-                      .getModule('noobwrt_tools')
-                      ?.isAvailableOn(app.capabilities) ==
-                  true
-              ? () => Navigator.of(
-                  context,
-                ).push(MaterialPageRoute(builder: (_) => const ToolsScreen()))
-              : null,
+          note: _noteFor(async),
+          onRefresh: () => _refresh(id),
         ),
       ),
     );

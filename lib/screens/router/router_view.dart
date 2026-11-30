@@ -1,9 +1,88 @@
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/models/router_lights.dart';
-import 'package:yet_another_luci_app/screens/router/light_meanings.dart';
-import 'package:yet_another_luci_app/widgets/keystone/router_drawing.dart';
-import 'package:yet_another_luci_app/widgets/keystone/speed_chart.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/screens/router/router_lights.dart';
+import 'package:keystone/screens/router/light_meanings.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:keystone/widgets/keystone/router_drawing.dart';
+import 'package:keystone/widgets/keystone/speed_chart.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+const _pagePad = EdgeInsets.fromLTRB(20, 0, 20, 24);
+const _r3 = BorderRadius.all(Radius.circular(3));
+const _moreIcon = LucideIcons.ellipsis;
+const _chevron = LucideIcons.chevronRight;
+const _logoWidth = 64.0;
+const _nightMin = BoxConstraints(minHeight: 56);
+const _nightPad = EdgeInsets.only(top: 14, bottom: 8);
+const _barPad = EdgeInsets.only(bottom: 14);
+
+Widget _gapW(double w) => SizedBox(width: w);
+
+Widget _top(List<Widget> kids) =>
+    Row(crossAxisAlignment: CrossAxisAlignment.start, children: kids);
+
+BoxDecoration _underline(Color c) => BoxDecoration(
+  border: Border(bottom: BorderSide(color: c)),
+);
+
+Widget _gap(double h) => SizedBox(height: h);
+
+Widget _text(String s, TextStyle Function(Color) style, Color c) =>
+    Text(s, style: style(c));
+
+Widget _stack(List<Widget> kids) =>
+    Column(crossAxisAlignment: CrossAxisAlignment.start, children: kids);
+
+EdgeInsets _v(double n) => EdgeInsets.symmetric(vertical: n);
+
+const _restartBody =
+    'Everything loses the internet for about a minute while it starts up '
+    'again.';
+const _noLights = "Keystone can't read this router's lights.";
+const _chartKey = 'Processor, solid · memory, dotted · since you opened this';
+const _nightTitle = 'Lights at night';
+const _nightHint = 'Turn them off at night in Router Tools';
+
+class RouterGauge {
+  const RouterGauge(this.label, this.value, this.fraction, {this.detail});
+
+  final String label;
+  final String value;
+  final double fraction;
+  final String? detail;
+}
+
+const _groupOrder = ['Processor', 'Network engine', 'Wi-Fi', 'Modem', 'Other'];
+
+const _groupWords = <String, List<String>>{
+  'Wi-Fi': ['wcss', 'wi-fi', 'wifi', 'radio', 'phy', 'ath'],
+  'Network engine': ['nss'],
+  'Modem': ['modem', 'mdm', 'sdx', '5g', 'qmi'],
+  'Processor': ['cpu', 'soc', 'cluster', 'apss', 'core', 'tsens'],
+};
+
+String _groupOf(String sensor) {
+  final lower = sensor.toLowerCase();
+  for (final entry in _groupWords.entries) {
+    if (entry.value.any(lower.contains)) return entry.key;
+  }
+  return 'Other';
+}
+
+List<(String, String)> temperatureGroups(List<(String, double)> readings) {
+  final hottest = <String, double>{};
+  for (final (sensor, celsius) in readings) {
+    hottest.update(
+      _groupOf(sensor),
+      (old) => celsius > old ? celsius : old,
+      ifAbsent: () => celsius,
+    );
+  }
+  return [
+    for (final group in _groupOrder)
+      if (hottest.containsKey(group)) (group, '${hottest[group]!.round()}°C'),
+  ];
+}
 
 class RouterView extends StatelessWidget {
   const RouterView({
@@ -19,10 +98,12 @@ class RouterView extends StatelessWidget {
     this.health = const [],
     this.temps = const [],
     this.storage = const [],
-    this.cpuSamples = const [],
-    this.memSamples = const [],
+    this.cpuSamples = const <double>[],
+    this.memSamples = const <double>[],
     this.onLogs,
     this.onPowerOptions,
+    this.note,
+    this.onRefresh,
   });
 
   final String name;
@@ -31,314 +112,291 @@ class RouterView extends StatelessWidget {
   final String? upLine;
   final RouterLights lights;
   final List<LightRow> rows;
-  final VoidCallback? onReboot;
-
-  final VoidCallback? onNightLights;
-
+  final void Function()? onReboot;
+  final void Function()? onNightLights;
   final List<RouterGauge> health;
-
   final List<(String, String)> temps;
-
   final List<RouterGauge> storage;
-
   final List<double> cpuSamples;
   final List<double> memSamples;
+  final void Function()? onLogs;
+  final void Function()? onPowerOptions;
+  final String? note;
+  final Future<void> Function()? onRefresh;
 
-  final VoidCallback? onLogs;
+  bool get _hasChart => cpuSamples.length > 1;
 
-  final VoidCallback? onPowerOptions;
+  @override
+  Widget build(BuildContext c) {
+    final list = ListView(
+      physics: onRefresh == null ? null : const AlwaysScrollableScrollPhysics(),
+      padding: _pagePad,
+      children: [
+        _menu(c),
+        _header(c),
+        _gap(28),
+        ..._lightSection(c),
+        if (health.isNotEmpty) ..._healthSection(c),
+        if (storage.isNotEmpty) ..._block(c, 'Storage', storage.map(_Bar.new)),
+        if (onNightLights != null) _nightRow(c),
+      ],
+    );
+    final refresh = onRefresh;
+    return refresh == null
+        ? list
+        : RefreshIndicator(onRefresh: refresh, child: list);
+  }
 
-  static Color _dot(LightColor c) => switch (c) {
-    LightColor.green => KeystoneColors.ledGreen,
-    LightColor.red => KeystoneColors.ledRed,
-    LightColor.blue => KeystoneColors.ledBlue,
-    LightColor.off => KeystoneColors.ledOff,
-  };
-
-  Future<void> _confirmReboot(BuildContext context) async {
-    final ks = context.ks;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        backgroundColor: ks.sheet,
-        title: Text('Restart $name?', style: KeystoneType.sheetTitle(ks.tx)),
-        content: Text(
-          'Everything loses the internet for about a minute while it starts '
-          'up again.',
-          style: KeystoneType.body(ks.tx2),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: Text('Cancel', style: KeystoneType.body(ks.tx)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: Text('Restart', style: KeystoneType.body(ks.bad)),
-          ),
+  Widget _menu(BuildContext c) {
+    final ks = c.ks;
+    final choices = <String, void Function()?>{
+      'Restart router': onReboot == null ? null : () => _askRestart(c),
+      'Other firmware or power off': onPowerOptions,
+      'Logs': onLogs,
+    };
+    final shown = [
+      for (final e in choices.entries)
+        if (e.value != null) e,
+    ];
+    if (shown.isEmpty) return const SizedBox.shrink();
+    return Align(
+      alignment: Alignment.centerRight,
+      child: PopupMenuButton<void Function()>(
+        tooltip: 'More',
+        icon: Icon(_moreIcon, color: ks.mu),
+        color: ks.sheet,
+        onSelected: (run) => run(),
+        itemBuilder: (_) => [
+          for (final e in shown)
+            PopupMenuItem(
+              value: e.value,
+              child: _text(e.key, KeystoneType.body, ks.tx),
+            ),
         ],
       ),
     );
-    if (ok == true) onReboot?.call();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final ks = context.ks;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+  Future<void> _askRestart(BuildContext c) async {
+    final ks = c.ks;
+    TextButton choice(BuildContext d, String label, bool yes, Color tone) {
+      return TextButton(
+        onPressed: () => Navigator.pop(d, yes),
+        child: _text(label, KeystoneType.body, tone),
+      );
+    }
+
+    final go = await showDialog<bool>(
+      context: c,
+      builder: (d) => AlertDialog(
+        backgroundColor: ks.sheet,
+        title: _text('Restart $name?', KeystoneType.sheetTitle, ks.tx),
+        content: _text(_restartBody, KeystoneType.body, ks.tx2),
+        actions: [
+          choice(d, 'Cancel', false, ks.tx),
+          choice(d, 'Restart', true, ks.bad),
+        ],
+      ),
+    );
+    if (go == true) onReboot?.call();
+  }
+
+  Widget _header(BuildContext c) {
+    final ks = c.ks;
+    return Row(
       children: [
-        Row(
-          children: [
-            const Spacer(),
-            if (onReboot != null || onLogs != null || onPowerOptions != null)
-              PopupMenuButton<VoidCallback>(
-                tooltip: 'More',
-                icon: Icon(Icons.more_horiz_rounded, color: ks.mu),
-                color: ks.sheet,
-                onSelected: (f) => f(),
-                itemBuilder: (_) => [
-                  for (final (label, f) in [
-                    if (onReboot != null)
-                      ('Restart router', () => _confirmReboot(context)),
-                    if (onPowerOptions != null)
-                      ('Other firmware or power off', onPowerOptions!),
-                    if (onLogs != null) ('Logs', onLogs!),
-                  ])
-                    PopupMenuItem(
-                      value: f,
-                      child: Text(label, style: KeystoneType.body(ks.tx)),
-                    ),
-                ],
-              ),
-          ],
+        RouterDrawing(model: model, lights: lights, width: _logoWidth),
+        _gapW(20),
+        Expanded(
+          child: _stack([
+            _text(name, KeystoneType.title, ks.tx),
+            for (final s in [firmware, upLine].whereType<String>())
+              _text(s, KeystoneType.secondary, ks.mu),
+            if (note != null) _text(note!, KeystoneType.caption, ks.mu),
+          ]),
         ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            RouterDrawing(model: model, lights: lights, width: 64),
-            const SizedBox(width: 20),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(name, style: KeystoneType.title(ks.tx)),
-                  if (firmware != null)
-                    Text(firmware!, style: KeystoneType.secondary(ks.mu)),
-                  if (upLine != null)
-                    Text(upLine!, style: KeystoneType.secondary(ks.mu)),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 28),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'What the lights say',
-                style: KeystoneType.bodyStrong(ks.tx),
-              ),
-            ),
-            if (lights.anyLit) ...[
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(color: ks.ok, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 6),
-              Text('Live', style: KeystoneType.caption(ks.mu)),
-            ],
-          ],
-        ),
-        const SizedBox(height: 6),
-        if (!lights.anyLit)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(
-              "Keystone can't read this router's lights.",
-              style: KeystoneType.body(ks.mu),
-            ),
-          )
-        else
-          for (final r in rows)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: ks.line)),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Container(
-                      width: 14,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: _dot(r.color),
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(r.name, style: KeystoneType.body(ks.tx)),
-                        Text(r.meaning, style: KeystoneType.caption(ks.mu)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        if (health.isNotEmpty) ...[
-          const SizedBox(height: 28),
-          Text('Health', style: KeystoneType.bodyStrong(ks.tx)),
-          const SizedBox(height: 10),
-          for (final g in health) _Bar(g),
-          if (cpuSamples.length > 1) ...[
-            SizedBox(
-              height: 72,
-              child: SpeedChart(down: cpuSamples, up: memSamples, max: 100),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Processor, solid · memory, dotted · since you opened this',
-              style: KeystoneType.caption(ks.mu),
-            ),
-            const SizedBox(height: 8),
-          ],
-          if (temps.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 10, bottom: 2),
-              child: Text('Temperature', style: KeystoneType.caption(ks.mu)),
-            ),
-          for (final (name, value) in temps)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                children: [
-                  Expanded(child: Text(name, style: KeystoneType.body(ks.tx))),
-                  Text(value, style: KeystoneType.secondary(ks.mu)),
-                ],
-              ),
-            ),
-        ],
-        if (storage.isNotEmpty) ...[
-          const SizedBox(height: 28),
-          Text('Storage', style: KeystoneType.bodyStrong(ks.tx)),
-          const SizedBox(height: 10),
-          for (final g in storage) _Bar(g),
-        ],
-        if (onNightLights != null)
-          InkWell(
-            onTap: onNightLights,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 56),
-              padding: const EdgeInsets.only(top: 14, bottom: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Lights at night',
-                          style: KeystoneType.body(ks.tx),
-                        ),
-                        Text(
-                          'Turn them off at night in Router Tools',
-                          style: KeystoneType.caption(ks.mu),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(Icons.chevron_right_rounded, color: ks.mu),
-                ],
-              ),
-            ),
-          ),
       ],
     );
   }
-}
 
-class RouterGauge {
-  const RouterGauge(this.label, this.value, this.fraction, {this.detail});
-  final String label;
-  final String value;
-  final double fraction;
-
-  final String? detail;
-}
-
-class _Bar extends StatelessWidget {
-  const _Bar(this.g);
-  final RouterGauge g;
-
-  @override
-  Widget build(BuildContext context) {
-    final ks = context.ks;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+  List<Widget> _lightSection(BuildContext c) {
+    final ks = c.ks;
+    final lit = lights.anyLit;
+    return [
+      Row(
         children: [
-          Row(
-            children: [
-              Expanded(child: Text(g.label, style: KeystoneType.body(ks.tx))),
-              Text(g.value, style: KeystoneType.secondary(ks.mu)),
-            ],
+          Expanded(
+            child: _text('What the lights say', KeystoneType.bodyStrong, ks.tx),
           ),
-          const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: LinearProgressIndicator(
-              value: g.fraction.clamp(0.0, 1.0),
-              minHeight: 6,
-              backgroundColor: ks.line,
-              color: g.fraction >= 0.9
-                  ? ks.bad
-                  : g.fraction >= 0.75
-                  ? ks.warn
-                  : ks.ac,
-            ),
-          ),
-          if (g.detail != null) ...[
-            const SizedBox(height: 4),
-            Text(g.detail!, style: KeystoneType.caption(ks.mu)),
+          if (lit) ...[
+            KsDot(ks.ok, size: 7),
+            _gapW(6),
+            _text('Live', KeystoneType.caption, ks.mu),
           ],
         ],
+      ),
+      _gap(6),
+      if (lit)
+        for (final row in rows) _LightLine(row)
+      else
+        Padding(
+          padding: _v(16),
+          child: _text(_noLights, KeystoneType.body, ks.mu),
+        ),
+    ];
+  }
+
+  List<Widget> _block(BuildContext c, String title, Iterable<Widget> body) {
+    return [
+      _gap(28),
+      _text(title, KeystoneType.bodyStrong, c.ks.tx),
+      _gap(10),
+      ...body,
+    ];
+  }
+
+  List<Widget> _healthSection(BuildContext c) {
+    final ks = c.ks;
+    return _block(c, 'Health', [
+      ...health.map(_Bar.new),
+      if (_hasChart) ...[
+        SizedBox(
+          height: 72,
+          child: SpeedChart(max: 100, down: cpuSamples, up: memSamples),
+        ),
+        _gap(6),
+        _text(_chartKey, KeystoneType.caption, ks.mu),
+        _gap(8),
+      ],
+      if (temps.isNotEmpty) ...[
+        _gap(10),
+        _text('Temperature', KeystoneType.caption, ks.mu),
+        _gap(2),
+        for (final (label, value) in temps)
+          Padding(
+            padding: _v(6),
+            child: Row(
+              children: [
+                Expanded(child: _text(label, KeystoneType.body, ks.tx)),
+                _text(value, KeystoneType.secondary, _hot(ks, value)),
+              ],
+            ),
+          ),
+      ],
+    ]);
+  }
+
+  Widget _nightRow(BuildContext c) {
+    final ks = c.ks;
+    return InkWell(
+      onTap: onNightLights,
+      child: ConstrainedBox(
+        constraints: _nightMin,
+        child: Padding(
+          padding: _nightPad,
+          child: Row(
+            children: [
+              Expanded(
+                child: _stack([
+                  _text(_nightTitle, KeystoneType.body, ks.tx),
+                  _text(_nightHint, KeystoneType.caption, ks.mu),
+                ]),
+              ),
+              Icon(_chevron, color: ks.mu),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
-List<(String, String)> temperatureGroups(List<(String, double)> sensors) {
-  const order = ['Processor', 'Network engine', 'Wi-Fi', 'Modem', 'Other'];
-  String group(String name) {
-    final n = name.toLowerCase();
-    bool has(List<String> w) => w.any(n.contains);
-    if (has(['wcss', 'wi-fi', 'wifi', 'radio', 'phy', 'ath'])) return 'Wi-Fi';
-    if (has(['nss'])) return 'Network engine';
-    if (has(['modem', 'mdm', 'sdx', '5g', 'qmi'])) return 'Modem';
-    if (has(['cpu', 'soc', 'cluster', 'apss', 'core', 'tsens'])) {
-      return 'Processor';
-    }
-    return 'Other';
+const _ledColors = <LightColor, Color>{
+  LightColor.green: KeystoneColors.ledGreen,
+  LightColor.red: KeystoneColors.ledRed,
+  LightColor.blue: KeystoneColors.ledBlue,
+  LightColor.off: KeystoneColors.ledOff,
+};
+
+class _LightLine extends StatelessWidget {
+  const _LightLine(this.row);
+
+  final LightRow row;
+
+  @override
+  Widget build(BuildContext c) {
+    final ks = c.ks;
+    final swatch = Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: ClipRRect(
+        borderRadius: _r3,
+        child: SizedBox(
+          width: 14,
+          height: 10,
+          child: ColoredBox(color: _ledColors[row.color]!),
+        ),
+      ),
+    );
+    return Container(
+      padding: _v(10),
+      decoration: _underline(ks.line),
+      child: _top([
+        swatch,
+        _gapW(14),
+        Expanded(
+          child: _stack([
+            _text(row.name, KeystoneType.body, ks.tx),
+            _text(row.meaning, KeystoneType.caption, ks.mu),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+// Same thresholds as Home's temperature bar.
+Color _hot(KeystoneColors ks, String value) {
+  final t = double.tryParse(value.replaceAll(RegExp(r'[^0-9.\-]'), '')) ?? 0;
+  if (t >= 90) return ks.bad;
+  return t >= 75 ? ks.warnTx : ks.mu;
+}
+
+class _Bar extends StatelessWidget {
+  const _Bar(this.gauge);
+
+  final RouterGauge gauge;
+
+  Color _tone(KeystoneColors ks, double f) {
+    if (f >= 0.9) return ks.bad;
+    return f >= 0.75 ? ks.warn : ks.mu;
   }
 
-  final hot = <String, double>{};
-  for (final (name, c) in sensors) {
-    final g = group(name);
-    if (c > (hot[g] ?? double.negativeInfinity)) hot[g] = c;
+  @override
+  Widget build(BuildContext c) {
+    final ks = c.ks;
+    final f = gauge.fraction.clamp(0.0, 1.0);
+    final track = LinearProgressIndicator(
+      value: f,
+      minHeight: 6,
+      backgroundColor: ks.line,
+      color: _tone(ks, f),
+    );
+    return Padding(
+      padding: _barPad,
+      child: _stack([
+        Row(
+          children: [
+            Expanded(child: _text(gauge.label, KeystoneType.body, ks.tx)),
+            _text(gauge.value, KeystoneType.secondary, ks.mu),
+          ],
+        ),
+        _gap(6),
+        ClipRRect(borderRadius: _r3, child: track),
+        if (gauge.detail != null) ...[
+          _gap(4),
+          _text(gauge.detail!, KeystoneType.caption, ks.mu),
+        ],
+      ]),
+    );
   }
-  return [
-    for (final g in order)
-      if (hot[g] case final c?) (g, '${c.round()}°C'),
-  ];
 }

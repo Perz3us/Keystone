@@ -1,0 +1,68 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "board": {
+      "model": "Test Router A1",
+      "name": "Test Router",
+      "hostname": "test-router",
+      "kernel": "6.6.42"
+    },
+    "release": {
+      "version": "1.2.3",
+      "revision": "r12345",
+      "target": "ath79/generic",
+      "distribution": "OpenWrt"
+    },
+    "hostname": "test-router",
+    "uptime": 86400,
+    "load": [0.25, 0.5, 0.75],
+    "cpu_pct": 12.5,
+    "cores": 4,
+    "mem": {
+      "total": 104857600,
+      "used": 52428800,
+      "cached": 10485760,
+      "available": 52428800
+    },
+    "storage": {
+      "overlay": {
+        "total": 104857600,
+        "used": 52428800,
+        "mount": "/overlay",
+        "fs": "ext4",
+        "label": "overlay"
+      },
+      "tmp": {
+        "total": 52428800,
+        "used": 10485760,
+        "mount": "/tmp",
+        "fs": "tmpfs",
+        "label": "tmpfs"
+      },
+      "external": [
+        {
+          "total": 20971520000,
+          "used": 1048576000,
+          "mount": "/mnt/usb",
+          "fs": "vfat",
+          "label": "USB"
+        },
+        {
+          "total": 104857600000,
+          "used": 52428800000,
+          "mount": "/mnt/ssd",
+          "fs": "ext4",
+          "label": "SSD"
+        }
+      ]
+    },
+    "temps": [
+      { "name": "cpu", "celsius": 45.5, "source": "thermal" },
+      { "name": "hwmon0", "celsius": 38.0, "source": "hwmon" }
+    ],
+    "lights": { "on": true }
+  }
+}

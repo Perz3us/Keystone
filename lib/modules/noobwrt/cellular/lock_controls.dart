@@ -3,9 +3,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/state/app_state.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
 
 import '../history/helper_sheet.dart';
 import '../modem/modem_controls.dart';
@@ -14,6 +14,7 @@ import '../noob_widgets.dart';
 import 'cell_guard.dart';
 import 'cellular_data.dart';
 import 'preferred_towers.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class LockPending implements Exception {
   const LockPending();
@@ -69,12 +70,13 @@ abstract class ModemLocks {
 }
 
 class QmodemLocks implements ModemLocks {
-  QmodemLocks(this.q);
+  QmodemLocks(this.q, {NoobRunner? write}) : _write = write ?? directRun;
   final Future<Map<String, dynamic>> Function(
     String method, [
     Map<String, dynamic> extra,
   ])
   q;
+  final NoobRunner _write;
 
   @override
   bool get nrNeedsBand => true;
@@ -84,10 +86,11 @@ class QmodemLocks implements ModemLocks {
       BandClass.parse(await q('get_lockband'));
 
   @override
-  Future<void> saveBands(BandClass c, List<String> picked) =>
-      q('set_lockband', {
-        'params': {'band_class': c.id, 'lock_band': picked.join(',')},
-      });
+  Future<void> saveBands(BandClass c, List<String> picked) => _write(
+    () => q('set_lockband', {
+      'params': {'band_class': c.id, 'lock_band': picked.join(',')},
+    }),
+  );
 
   @override
   Future<CellLock> cellLock() async =>
@@ -100,25 +103,28 @@ class QmodemLocks implements ModemLocks {
     String arfcn = '',
     String band = '',
     String scs = '',
-  }) => q('set_neighborcell', {
-    'params': {
-      'rat': nr ? '1' : '0',
-      'pci': pci,
-      'arfcn': arfcn,
-      'band': band,
-      'scs': scs,
-      'en_boot_hook': '0',
-    },
-  });
+  }) => _write(
+    () => q('set_neighborcell', {
+      'params': {
+        'rat': nr ? '1' : '0',
+        'pci': pci,
+        'arfcn': arfcn,
+        'band': band,
+        'scs': scs,
+        'en_boot_hook': '0',
+      },
+    }),
+  );
 }
 
 class QmodemControls implements ModemControls {
-  QmodemControls(this.q);
+  QmodemControls(this.q, {NoobRunner? write}) : _write = write ?? directRun;
   final Future<Map<String, dynamic>> Function(
     String method, [
     Map<String, dynamic> extra,
   ])
   q;
+  final NoobRunner _write;
 
   Future<Map<String, dynamic>?> _try(String m) async {
     try {
@@ -141,9 +147,11 @@ class QmodemControls implements ModemControls {
   }
 
   @override
-  Future<void> restart() => q('do_reboot', {
-    'params': {'method': 'soft'},
-  });
+  Future<void> restart() => _write(
+    () => q('do_reboot', {
+      'params': {'method': 'soft'},
+    }),
+  );
 
   @override
   Future<bool> canReconnect() async => false;
@@ -188,7 +196,7 @@ class QmodemControls implements ModemControls {
         ? (await _prefer())?.keys.toList()
         : id.split(',');
     if (types == null) throw StateError('No network types');
-    await q('set_network_prefer', {'params': types});
+    await _write(() => q('set_network_prefer', {'params': types}));
   }
 
   @override
@@ -217,7 +225,7 @@ class QmodemControls implements ModemControls {
 
   @override
   Future<void> setSim(String id) =>
-      q('set_sim_slot', {'slot': id, 'params': id});
+      _write(() => q('set_sim_slot', {'slot': id, 'params': id}));
 
   @override
   Future<(bool manual, String apn)?> apn() async => null;
@@ -234,13 +242,14 @@ class QmodemControls implements ModemControls {
 }
 
 class FiveGModemLocks implements ModemLocks {
-  FiveGModemLocks(this.app);
-  final AppState app;
+  FiveGModemLocks(this.bus, {NoobRunner? write}) : _write = write ?? directRun;
+  final Ubus bus;
+  final NoobRunner _write;
   static const _dir = '/usr/share/5gmodem/';
   Map<String, dynamic>? _json;
 
   Future<String> _run(List<String> args, [String script = 'bands.sh']) async {
-    final r = await noobCall(app, 'file', 'exec', {
+    final r = await noobCall(bus, 'file', 'exec', {
       'command': '$_dir$script',
       'params': args,
     });
@@ -254,7 +263,7 @@ class FiveGModemLocks implements ModemLocks {
   Future<void> _change(List<String> args) async {
     final Map<String, dynamic> r;
     try {
-      r = await noobCall(app, 'file', 'exec', {
+      r = await noobCall(bus, 'file', 'exec', {
         'command': '/bin/sh',
         'params': ['-c', _lockSh, 'sh', ...args],
       });
@@ -268,7 +277,6 @@ class FiveGModemLocks implements ModemLocks {
 
   Future<Map<String, dynamic>> _read() async => _json ??= await _fresh();
 
-  // Plain `json` may be five minutes old; older scripts have no `jsonrefresh`.
   Future<Map<String, dynamic>> _fresh() async {
     try {
       final j = FiveGBands.decode(await _run(['jsonrefresh']));
@@ -279,7 +287,7 @@ class FiveGModemLocks implements ModemLocks {
   }
 
   Future<(String section, String port, String lock)?> _modem() async {
-    final all = await noobUciSections(app, '5gmodem');
+    final all = await noobUciSections(bus, '5gmodem');
     final top = all.where((s) => s['active_modem'] != null).firstOrNull;
     if (top == null) return null;
     final name =
@@ -292,8 +300,6 @@ class FiveGModemLocks implements ModemLocks {
     );
   }
 
-  // bands.sh refuses to write while ModemManager is not connected, which is
-  // what a lock to an unusable cell causes. atcmd.sh has no such check.
   Future<bool> _unlockByAt() async {
     final m = await _modem();
     if (m == null || m.$2.isEmpty) return false;
@@ -305,9 +311,8 @@ class FiveGModemLocks implements ModemLocks {
         await at('AT+QNWLOCK="common/4g",0') ||
         await at('AT+QNWLOCK="common/lte",0');
     if (!ok) return false;
-    // Otherwise 5gmodem puts the remembered lock back.
     if (m.$3.isNotEmpty) {
-      await noobUciSet(app, '5gmodem', m.$1, {'celllock': ''});
+      await noobUciSet(bus, '5gmodem', m.$1, {'celllock': ''});
     }
     try {
       await at('AT+QNWLOCK="common/5g",0');
@@ -324,16 +329,18 @@ class FiveGModemLocks implements ModemLocks {
   Future<List<BandClass>> bands() async => FiveGBands.classes(await _read());
 
   @override
-  Future<void> saveBands(BandClass c, List<String> picked) async {
+  Future<void> saveBands(BandClass c, List<String> picked) {
     _json = null;
-    await _run([
-      switch (c.id) {
-        'NR_NSA' => 'setbands5gnsa',
-        'NR' => 'setbands5gsa',
-        _ => 'setbands',
-      },
-      picked.isEmpty ? 'default' : picked.join(' '),
-    ]);
+    return _write(
+      () => _run([
+        switch (c.id) {
+          'NR_NSA' => 'setbands5gnsa',
+          'NR' => 'setbands5gsa',
+          _ => 'setbands',
+        },
+        picked.isEmpty ? 'default' : picked.join(' '),
+      ]),
+    );
   }
 
   @override
@@ -343,7 +350,6 @@ class FiveGModemLocks implements ModemLocks {
     final state = '${j['celllock'] ?? ''}';
     if (state.endsWith('readonly')) throw const CellLockUnsupported();
     if (state.isEmpty || state == 'Unsupported') {
-      // Also what a silent modem gives, so trust a lock 5gmodem remembers.
       final kept = FiveGBands.lock({'celllock': (await _modem())?.$3});
       if (!kept.locked) throw const CellLockUnsupported();
       return kept;
@@ -358,19 +364,21 @@ class FiveGModemLocks implements ModemLocks {
     String arfcn = '',
     String band = '',
     String scs = '',
-  }) async {
+  }) {
     _json = null;
-    if (pci.isEmpty) {
-      try {
-        await _change(['setcelllock', 'off']);
-      } on LockPending {
-        rethrow;
-      } on NoobRpcError catch (_) {
-        if (!await _unlockByAt()) rethrow;
+    return _write(() async {
+      if (pci.isEmpty) {
+        try {
+          await _change(['setcelllock', 'off']);
+        } on LockPending {
+          rethrow;
+        } on NoobRpcError catch (_) {
+          if (!await _unlockByAt()) rethrow;
+        }
+        return;
       }
-      return;
-    }
-    await _change([nr ? 'setcelllock5g' : 'setcelllock', 'cell', arfcn, pci]);
+      await _change([nr ? 'setcelllock5g' : 'setcelllock', 'cell', arfcn, pci]);
+    });
   }
 }
 
@@ -513,12 +521,23 @@ class _LockControlsState extends State<LockControls> {
     if (mounted) setState(() => _towers = towers);
   }
 
+  bool get _inBackground => const {
+    AppLifecycleState.paused,
+    AppLifecycleState.hidden,
+    AppLifecycleState.detached,
+  }.contains(WidgetsBinding.instance.lifecycleState);
+
   void _readLater(int tries, Duration wait, [bool? want]) {
     _refresh?.cancel();
-    _refresh = Timer(wait, () => _readModem(tries, want));
+    _refresh = Timer(wait, () {
+      if (_inBackground) {
+        _readLater(tries, wait, want);
+      } else {
+        _readModem(tries, want);
+      }
+    });
   }
 
-  // [want] is the lock state just asked for; readings that lag it are retried.
   Future<void> _readModem(int tries, [bool? want]) async {
     final mine = ++_generation;
     bool stale() => !mounted || mine != _generation;
@@ -528,7 +547,6 @@ class _LockControlsState extends State<LockControls> {
     try {
       lock = await widget.locks.cellLock();
     } catch (e) {
-      // Support seen once does not go away: the modem is just silent.
       failed = _lock != null || !_unsupported(e);
     }
     if (stale()) return;
@@ -650,7 +668,7 @@ class _LockControlsState extends State<LockControls> {
         if (_bands.isNotEmpty)
           NoobSection(
             title: 'Bands',
-            icon: Icons.tune,
+            icon: LucideIcons.slidersHorizontal,
             children: [
               for (final c in _bands) ..._bandClass(c),
               if (_open.isNotEmpty)
@@ -664,7 +682,7 @@ class _LockControlsState extends State<LockControls> {
         if (lock != null || _lockFailed)
           NoobSection(
             title: 'Cell lock',
-            icon: Icons.lock_outline,
+            icon: LucideIcons.lock,
             trailing: lock == null ? null : Text(lock.locked ? 'On' : 'Off'),
             children: [
               if (lock != null) ...[
@@ -703,7 +721,6 @@ class _LockControlsState extends State<LockControls> {
                     onPressed: _busy ? null : () => _lockByHand(),
                     child: const Text('Lock to a cell'),
                   ),
-                  // Always offered: the lock reading can lag or be wrong.
                   TextButton(
                     onPressed: _busy ? null : () => _setLock(nr: false),
                     child: const Text('Unlock'),
@@ -719,11 +736,12 @@ class _LockControlsState extends State<LockControls> {
         if (nearby.isNotEmpty)
           NoobSection(
             title: 'Cells nearby',
-            icon: Icons.radar,
+            icon: LucideIcons.radar,
             trailing: lock == null ? null : const Text('Tap to lock'),
             children: [
               for (final c in nearby)
                 KsRow(
+                  leading: const Icon(LucideIcons.radioTower),
                   title: _cellTitle(c),
                   subtitle: _cellLine(c),
                   onTap:
@@ -770,7 +788,7 @@ class _LockControlsState extends State<LockControls> {
             ? 'All ${c.available.length}'
             : '${picked.length} of ${c.available.length} · ${names.join(' ')}',
         trailing: Icon(
-          open ? Icons.expand_less : Icons.expand_more,
+          open ? LucideIcons.chevronUp : LucideIcons.chevronDown,
           color: context.ks.mu,
         ),
         onTap: () => setState(
@@ -786,7 +804,6 @@ class _LockControlsState extends State<LockControls> {
             for (final (id, name) in c.available)
               KsChip(
                 name,
-                many: true,
                 selected: picked.contains(id),
                 onTap: _busy
                     ? null
@@ -865,13 +882,14 @@ class _LockControlsState extends State<LockControls> {
         ),
       for (final w in t.$2)
         KsRow(
+          leading: const Icon(LucideIcons.radioTower),
           title: 'PCI ${w.pci} · EARFCN ${w.earfcn}',
           subtitle: w.enabled ? null : 'Off',
           chevron: false,
           trailing: PopupMenuButton<_TowerAct>(
             tooltip: 'Tower options',
             color: ks.sheet,
-            icon: Icon(Icons.more_horiz, color: ks.mu),
+            icon: Icon(LucideIcons.ellipsis, color: ks.mu),
             enabled: !_busy,
             onSelected: (a) =>
                 a == _TowerAct.remove ? _removeTower(w) : _toggleTower(w),
@@ -934,11 +952,13 @@ class _LockControlsState extends State<LockControls> {
             const KsSection('Cells your modem can see'),
             for (final c in cells)
               KsRow(
+                leading: const Icon(LucideIcons.radioTower),
                 title: _cellTitle(c),
                 subtitle: _cellLine(c),
                 onTap: () => Navigator.pop(b, c),
               ),
             KsRow(
+              leading: const Icon(LucideIcons.keyboard),
               title: 'Enter numbers yourself',
               onTap: () => Navigator.pop(b, false),
             ),
@@ -1094,6 +1114,5 @@ class _LockControlsState extends State<LockControls> {
         scs: nr ? scs : '',
       );
     }
-    // Not disposed: the sheet still uses the controllers while it closes.
   }
 }

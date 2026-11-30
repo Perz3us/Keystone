@@ -7,7 +7,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
-import '../models/router.dart';
+import 'package:keystone/core/routers/router_store.dart';
 import '../modules/noobwrt/alerts/alert_models.dart';
 import '../modules/noobwrt/alerts/alerts_client.dart';
 import '../modules/noobwrt/datacap/data_plan.dart';
@@ -84,14 +84,15 @@ Future<FeedReply?> readFeed(FeedPost post, String key, int since) async {
 
 const _maxReply = 1024 * 1024;
 
-FeedPost httpFeed(Router r) => (params) async {
+FeedPost httpFeed(RouterTarget r) => (params) async {
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 3)
     ..badCertificateCallback = (_, _, _) => true;
   try {
-    final base = r.ipAddress.startsWith('http')
-        ? r.ipAddress
-        : '${r.useHttps ? 'https' : 'http'}://${r.ipAddress}';
+    final saved = r.raw['ipAddress'];
+    final base = saved is String && saved.startsWith('http')
+        ? saved
+        : '${r.https ? 'https' : 'http'}://${r.host}';
     for (final path in const ['/ubus', '/cgi-bin/luci/admin/ubus']) {
       final out = await _post(client, Uri.parse('$base$path'), {
         'jsonrpc': '2.0',

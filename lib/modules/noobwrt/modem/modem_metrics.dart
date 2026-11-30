@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
+import 'package:keystone/design/keystone_tokens.dart';
 
 import '../noob_rpc.dart';
 
@@ -9,8 +10,17 @@ enum SignalQuality { excellent, good, fair, poor, unknown }
 
 extension SignalQualityColor on SignalQuality {
   Color tone(KeystoneColors ks) => switch (this) {
-    SignalQuality.excellent || SignalQuality.good => ks.okTx,
+    SignalQuality.excellent => ks.okTx,
+    SignalQuality.good => ks.ac,
     SignalQuality.fair => ks.warnTx,
+    SignalQuality.poor => ks.bad,
+    SignalQuality.unknown => ks.mu,
+  };
+
+  Color fill(KeystoneColors ks) => switch (this) {
+    SignalQuality.excellent => ks.ok,
+    SignalQuality.good => ks.ac,
+    SignalQuality.fair => ks.warn,
     SignalQuality.poor => ks.bad,
     SignalQuality.unknown => ks.mu,
   };
@@ -66,4 +76,36 @@ class ModemMetrics {
           this['s${i}earfcn'],
         ),
   ];
+}
+
+const _metricsDir = '/tmp/5gmodem';
+
+Future<List<String>> listModemMetrics(Ubus bus) async {
+  final names = await noobListDir(bus, _metricsDir);
+  return names
+      .where((n) => n.startsWith('metrics_') && n.endsWith('.json'))
+      .toList()
+    ..sort();
+}
+
+const _ageSh = r'''t=$(cat "${1%.json}.stamp" 2>/dev/null)
+case "$t" in ''|*[!0-9]*) ;; *) echo $(( $(cut -d. -f1 /proc/uptime) - t )) ;; esac''';
+
+Future<int?> _metricsAge(Ubus bus, String path) async {
+  try {
+    final r = await noobCall(bus, 'file', 'exec', {
+      'command': '/bin/sh',
+      'params': ['-c', _ageSh, 'sh', path],
+    });
+    return int.tryParse('${r['stdout'] ?? ''}'.trim());
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<ModemMetrics> readModemMetrics(Ubus bus, String file) async {
+  final path = '$_metricsDir/$file';
+  final age = _metricsAge(bus, path);
+  final data = await noobReadJson(bus, path);
+  return ModemMetrics(data, age: await age);
 }

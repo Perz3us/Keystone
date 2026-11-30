@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/background/widget_lines.dart';
-import 'package:yet_another_luci_app/modules/noobwrt/datacap/data_plan.dart';
+import 'package:keystone/background/widget_lines.dart';
+import 'package:keystone/modules/noobwrt/datacap/data_plan.dart';
 
 final now = DateTime(2026, 11, 19, 9);
 

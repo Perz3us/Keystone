@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import 'package:yet_another_luci_app/state/app_state.dart';
+import 'package:keystone/core/source/rpcd/ubus.dart';
 
 import '../noob_rpc.dart';
 
@@ -34,16 +34,16 @@ abstract class UciIo {
 }
 
 class _RouterUciIo implements UciIo {
-  final AppState app;
-  _RouterUciIo(this.app);
+  final Ubus bus;
+  _RouterUciIo(this.bus);
 
   @override
   Future<List<Map<String, dynamic>>> sections(String config) =>
-      noobUciSections(app, config);
+      noobUciSections(bus, config);
 
   @override
   Future<void> set(String config, String section, Map<String, String> v) =>
-      noobCall(app, 'uci', 'set', {
+      noobCall(bus, 'uci', 'set', {
         'config': config,
         'section': section,
         'values': v,
@@ -51,7 +51,7 @@ class _RouterUciIo implements UciIo {
 
   @override
   Future<String> add(String config, String type) async {
-    final r = await noobCall(app, 'uci', 'add', {
+    final r = await noobCall(bus, 'uci', 'add', {
       'config': config,
       'type': type,
     });
@@ -60,15 +60,18 @@ class _RouterUciIo implements UciIo {
 
   @override
   Future<void> delete(String config, String section) =>
-      noobCall(app, 'uci', 'delete', {'config': config, 'section': section});
+      noobCall(bus, 'uci', 'delete', {'config': config, 'section': section});
 
   @override
-  Future<void> commit(String config) => noobUciCommit(app, config);
+  Future<void> commit(String config) => noobUciCommit(bus, config);
 }
 
 class PreferredTowers {
   final UciIo _io;
-  PreferredTowers(AppState app, {UciIo? io}) : _io = io ?? _RouterUciIo(app);
+  final NoobRunner _write;
+  PreferredTowers(Ubus bus, {UciIo? io, NoobRunner? write})
+    : _io = io ?? _RouterUciIo(bus),
+      _write = write ?? directRun;
 
   (bool, List<Tower>) _parse(List<Map<String, dynamic>> all) {
     var on = false;
@@ -104,12 +107,15 @@ class PreferredTowers {
   }
 
   Future<void> setOn(bool on) =>
-      _setCommit('main', {'enabled': on ? '1' : '0'});
+      _write(() => _setCommit('main', {'enabled': on ? '1' : '0'}));
 
   Future<void> setEnabled(Tower t, bool on) =>
-      _setCommit(t.section, {'enabled': on ? '1' : '0'});
+      _write(() => _setCommit(t.section, {'enabled': on ? '1' : '0'}));
 
-  Future<void> add(String earfcn, String pci) async {
+  Future<void> add(String earfcn, String pci) =>
+      _write(() => _add(earfcn, pci));
+
+  Future<void> _add(String earfcn, String pci) async {
     final e = earfcn.trim();
     final p = pci.trim();
     if (e.isEmpty || p.isEmpty) {
@@ -131,15 +137,15 @@ class PreferredTowers {
     await _io.commit(_config);
   }
 
-  Future<void> remove(Tower t) async {
+  Future<void> remove(Tower t) => _write(() async {
     await _io.delete(_config, t.section);
     await _io.commit(_config);
-  }
+  });
 
-  Future<void> removeAll(List<Tower> list) async {
+  Future<void> removeAll(List<Tower> list) => _write(() async {
     for (final t in list) {
       await _io.delete(_config, t.section);
     }
     await _io.commit(_config);
-  }
+  });
 }

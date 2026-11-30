@@ -1,0 +1,71 @@
+{
+  "v": 1,
+  "agent": "1.0.0",
+  "up": 12.34,
+  "rev": "a1b2c3d4",
+  "data": {
+    "source": "5gmodem",
+    "id": "modem0",
+    "name": "Test 5G modem",
+    "firmware": "1.2.3",
+    "imei": "000000000000001",
+    "summary": {
+      "operator": "Test Mobile",
+      "mcc": "310",
+      "mnc": "260",
+      "roaming": false,
+      "mode": "5g_nsa",
+      "signal_pct": 78.5,
+      "rsrp": -67.5,
+      "rsrq": -9.5,
+      "sinr": 18.25,
+      "rssi": -71.5,
+      "bands": ["n78", "n41"],
+      "connected": true,
+      "conn_time": 7200,
+      "ipv4": "10.0.0.5",
+      "apn": "internet",
+      "temp": 42.5
+    },
+    "cells": [
+      {
+        "role": "pcell",
+        "rat": "nr",
+        "band": "n78",
+        "earfcn": 123456,
+        "pci": 42,
+        "bandwidth_mhz": 100.0,
+        "rsrp": -67.5,
+        "rsrq": -9.5,
+        "sinr": 18.25,
+        "rssi": -71.5
+      },
+      {
+        "role": "scell",
+        "rat": "lte",
+        "band": "b3",
+        "earfcn": 1850,
+        "pci": 43,
+        "bandwidth_mhz": 20.0,
+        "rsrp": -89.5,
+        "rsrq": -11.5,
+        "sinr": 9.25,
+        "rssi": -93.5
+      }
+    ],
+    "sim": { "slot": 0, "iccid": "0000000000000000000", "state": "ready" },
+    "locks": {
+      "bands": ["n78"],
+      "cells": [
+        { "earfcn": 123456, "pci": 42 },
+        { "earfcn": 123457, "pci": 43 }
+      ]
+    },
+    "raw": {
+      "temperature": 42,
+      "signal": -67.5,
+      "roaming": false,
+      "vendor": "Test Vendor"
+    }
+  }
+}

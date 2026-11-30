@@ -1,0 +1,25 @@
+{
+ "values": {
+  "wg0": {
+   ".type": "interface",
+   ".name": "wg0",
+   ".index": 0,
+   "proto": "wireguard",
+   "private_key": "PRIV",
+   "listen_port": "51820"
+  },
+  "peer": {
+   ".type": "wireguard_wg0",
+   ".name": "peer",
+   ".index": 1,
+   "public_key": "PUB",
+   "preshared_key": ""
+  },
+  "lan": {
+   ".type": "interface",
+   ".name": "lan",
+   ".index": 2,
+   "proto": "static"
+  }
+ }
+}

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/design/keystone_theme.dart';
-import 'package:yet_another_luci_app/screens/sign_in/opening_animation.dart';
+import 'package:keystone/design/keystone_theme.dart';
+import 'package:keystone/screens/sign_in/opening_animation.dart';
 
 Future<int Function()> _pump(
   WidgetTester t, {
@@ -10,7 +10,7 @@ Future<int Function()> _pump(
   var done = 0;
   await t.pumpWidget(
     MaterialApp(
-      theme: KeystoneTheme.buildDarkTheme(),
+      theme: keystoneDark(),
       builder: (c, child) => MediaQuery(
         data: MediaQuery.of(c).copyWith(disableAnimations: reduceMotion),
         child: child!,

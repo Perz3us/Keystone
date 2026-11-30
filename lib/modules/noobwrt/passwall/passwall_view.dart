@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class PasswallNode {
   const PasswallNode({
@@ -74,16 +76,13 @@ class PasswallView extends StatelessWidget {
         Container(
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
           decoration: BoxDecoration(
-            color: on ? ks.acSoft : ks.node,
+            color: ks.node,
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: on ? ks.ac : ks.line),
+            border: Border.all(color: ks.line),
           ),
           child: Row(
             children: [
-              Icon(
-                on ? Icons.shield_rounded : Icons.shield_outlined,
-                color: on ? ks.ac : ks.mu,
-              ),
+              Icon(LucideIcons.shield, color: color),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -113,135 +112,73 @@ class PasswallView extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 20),
-        Text('What goes through it', style: KeystoneType.secondary(ks.mu)),
-        _switch(
-          ks,
-          'Devices on your network',
-          'Phones, laptops and the rest',
-          lanTraffic,
-          onLanTraffic,
+        const KsSection('What goes through it'),
+        KsSwitchRow(
+          leading: const Icon(LucideIcons.monitorSmartphone),
+          title: 'Devices on your network',
+          subtitle: 'Phones, laptops and the rest',
+          value: lanTraffic,
+          onChanged: busy ? null : onLanTraffic,
         ),
-        _switch(
-          ks,
-          'The router itself',
-          'Updates and anything the router fetches',
-          routerTraffic,
-          onRouterTraffic,
+        KsSwitchRow(
+          leading: const Icon(LucideIcons.router),
+          title: 'The router itself',
+          subtitle: currentId == null && !routerTraffic
+              ? 'Choose a node first'
+              : 'Updates and anything the router fetches',
+          value: routerTraffic,
+          onChanged: busy || (currentId == null && !routerTraffic)
+              ? null
+              : onRouterTraffic,
         ),
-        const SizedBox(height: 20),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Nodes · ${nodes.length}',
-                style: KeystoneType.secondary(ks.mu),
-              ),
-            ),
-            TextButton.icon(
-              onPressed: busy ? null : onAdd,
-              style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
-              icon: Icon(Icons.add_rounded, size: 18, color: ks.ac),
-              label: Text('Add', style: KeystoneType.secondary(ks.ac)),
-            ),
-          ],
+        KsSection(
+          'Nodes · ${nodes.length}',
+          trailing: TextButton(
+            onPressed: busy ? null : onAdd,
+            child: const Text('Add'),
+          ),
         ),
         if (nodes.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 20),
-            child: Text(
-              'No nodes yet. Add one from a share link.',
-              style: KeystoneType.body(ks.mu),
-            ),
+          Text(
+            'No nodes yet. Add one from a share link.',
+            style: KeystoneType.secondary(ks.mu),
           ),
         for (final n in nodes) _node(ks, n, n.id == currentId),
       ],
     );
   }
 
-  Widget _switch(
-    KeystoneColors ks,
-    String title,
-    String sub,
-    bool value,
-    ValueChanged<bool> onChanged,
-  ) => Container(
-    constraints: const BoxConstraints(minHeight: 60),
-    decoration: BoxDecoration(
-      border: Border(bottom: BorderSide(color: ks.line)),
+  Widget _node(KeystoneColors ks, PasswallNode n, bool current) => KsRow(
+    leading: Icon(
+      current ? LucideIcons.circleDot : LucideIcons.circle,
+      color: current ? ks.ac : ks.mu,
     ),
-    child: Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: KeystoneType.body(ks.tx)),
-              Text(sub, style: KeystoneType.caption(ks.mu)),
-            ],
+    title: n.name,
+    subtitle: n.rules ? 'Rules: picks a node per site' : n.line,
+    subtitleLines: 1,
+    chevron: false,
+    onTap: busy || current ? null : () => onNode(n.id, PasswallNodeAction.use),
+    trailing: PopupMenuButton<PasswallNodeAction>(
+      tooltip: 'Options for ${n.name}',
+      enabled: !busy,
+      icon: Icon(LucideIcons.ellipsisVertical, color: ks.mu),
+      color: ks.sheet,
+      onSelected: (a) => onNode(n.id, a),
+      itemBuilder: (_) => [
+        if (!current)
+          PopupMenuItem(
+            value: PasswallNodeAction.use,
+            child: Text('Use this node', style: KeystoneType.body(ks.tx)),
+          ),
+        PopupMenuItem(
+          value: PasswallNodeAction.remove,
+          enabled: !current,
+          child: Text(
+            current ? "Remove (it's in use)" : 'Remove',
+            style: KeystoneType.body(current ? ks.mu : ks.bad),
           ),
         ),
-        Switch(value: value, onChanged: busy ? null : onChanged),
       ],
-    ),
-  );
-
-  Widget _node(KeystoneColors ks, PasswallNode n, bool current) => InkWell(
-    onTap: busy || current ? null : () => onNode(n.id, PasswallNodeAction.use),
-    child: Container(
-      constraints: const BoxConstraints(minHeight: 60),
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: ks.line)),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            current
-                ? Icons.radio_button_checked_rounded
-                : Icons.radio_button_off_rounded,
-            color: current ? ks.ac : ks.mu,
-            size: 20,
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(n.name, style: KeystoneType.body(ks.tx)),
-                Text(
-                  n.rules ? 'Rules: picks a node per site' : n.line,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: KeystoneType.caption(ks.mu),
-                ),
-              ],
-            ),
-          ),
-          PopupMenuButton<PasswallNodeAction>(
-            tooltip: 'Options for ${n.name}',
-            enabled: !busy,
-            icon: Icon(Icons.more_vert_rounded, color: ks.mu),
-            color: ks.sheet,
-            onSelected: (a) => onNode(n.id, a),
-            itemBuilder: (_) => [
-              if (!current)
-                PopupMenuItem(
-                  value: PasswallNodeAction.use,
-                  child: Text('Use this node', style: KeystoneType.body(ks.tx)),
-                ),
-              PopupMenuItem(
-                value: PasswallNodeAction.remove,
-                enabled: !current,
-                child: Text(
-                  current ? "Remove (it's in use)" : 'Remove',
-                  style: KeystoneType.body(current ? ks.mu : ks.bad),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
     ),
   );
 }
@@ -291,84 +228,81 @@ class _AddNodesSheetState extends State<AddNodesSheet> {
   Widget build(BuildContext context) {
     final ks = context.ks;
     final n = shareLinks(_text.text).length;
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-        children: [
-          Text('Add nodes', style: KeystoneType.sheetTitle(ks.tx)),
-          const SizedBox(height: 4),
-          Text(
-            'Paste share links, one per line: vless, vmess, trojan, ss, '
-            'hysteria2 and the rest Passwall knows.',
-            style: KeystoneType.secondary(ks.mu),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _text,
-            minLines: 4,
-            maxLines: 8,
-            autocorrect: false,
-            onChanged: (_) => setState(() {}),
-            style: KeystoneType.secondary(ks.tx),
-            decoration: InputDecoration(
-              hintText: 'vless://…',
-              filled: true,
-              fillColor: ks.node,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide(color: ks.line),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide(color: ks.line),
-              ),
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.only(top: 4, bottom: 4),
+      children: [
+        Text('Add nodes', style: KeystoneType.sheetTitle(ks.tx)),
+        const SizedBox(height: 4),
+        Text(
+          'Paste share links, one per line: vless, vmess, trojan, ss, '
+          'hysteria2 and the rest Passwall knows.',
+          style: KeystoneType.secondary(ks.mu),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _text,
+          minLines: 4,
+          maxLines: 8,
+          autocorrect: false,
+          onChanged: (_) => setState(() {}),
+          style: KeystoneType.secondary(ks.tx),
+          decoration: InputDecoration(
+            hintText: 'vless://…',
+            filled: true,
+            fillColor: ks.node,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: ks.line),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(color: ks.line),
             ),
           ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () async {
-                final d = await Clipboard.getData(Clipboard.kTextPlain);
-                if (d?.text == null) return;
-                _text.text = d!.text!;
-                setState(() {});
-              },
-              style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
-              icon: Icon(Icons.content_paste_rounded, size: 18, color: ks.ac),
-              label: Text('Paste', style: KeystoneType.secondary(ks.ac)),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () async {
+              final d = await Clipboard.getData(Clipboard.kTextPlain);
+              if (d?.text == null) return;
+              _text.text = d!.text!;
+              setState(() {});
+            },
+            style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+            icon: Icon(LucideIcons.clipboardPaste, size: 18, color: ks.ac),
+            label: Text('Paste', style: KeystoneType.secondary(ks.ac)),
+          ),
+        ),
+        if (_error != null)
+          Text(_error!, style: KeystoneType.secondary(ks.bad)),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: _busy ? null : _add,
+          style: FilledButton.styleFrom(
+            backgroundColor: ks.tx,
+            foregroundColor: ks.bg,
+            minimumSize: const Size(double.infinity, 50),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
             ),
           ),
-          if (_error != null)
-            Text(_error!, style: KeystoneType.secondary(ks.bad)),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: _busy ? null : _add,
-            style: FilledButton.styleFrom(
-              backgroundColor: ks.tx,
-              foregroundColor: ks.bg,
-              minimumSize: const Size(double.infinity, 50),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-            ),
-            child: _busy
-                ? SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: ks.bg,
-                    ),
-                  )
-                : Text(
-                    n <= 1 ? 'Add node' : 'Add $n nodes',
-                    style: KeystoneType.bodyStrong(ks.bg),
+          child: _busy
+              ? SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: ks.bg,
                   ),
-          ),
-        ],
-      ),
+                )
+              : Text(
+                  n <= 1 ? 'Add node' : 'Add $n nodes',
+                  style: KeystoneType.bodyStrong(ks.bg),
+                ),
+        ),
+      ],
     );
   }
 }

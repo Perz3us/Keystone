@@ -3,16 +3,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:yet_another_luci_app/design/keystone_tokens.dart';
-import 'package:yet_another_luci_app/main.dart';
-import 'package:yet_another_luci_app/models/rpc_result.dart';
-import 'package:yet_another_luci_app/state/controllers/package_controller.dart';
-import 'package:yet_another_luci_app/widgets/keystone/ks_kit.dart';
-import '../models/package_info.dart';
+import 'package:keystone/design/keystone_tokens.dart';
+import 'package:keystone/core/poll/visibility.dart';
+import 'package:keystone/core/providers.dart';
+import 'package:keystone/widgets/keystone/ks_kit.dart';
+
+import '../package_models.dart';
+import '../package_provider.dart';
+import '../package_writer.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 enum SoftwareTab { installed, available, updates }
-
-bool isCorePackage(String name) => PackageController.isCriticalPackage(name);
 
 bool isSystemPart(String name) {
   final n = name.toLowerCase();
@@ -37,17 +38,17 @@ String shortAbout(String d) {
   return first.length <= 90 ? first : '${first.substring(0, 87).trimRight()}…';
 }
 
-List<OpenWrtPackage> softwareList(
-  PackageManagerOverview o,
+List<Pkg> softwareList(
+  PackageLists o,
   SoftwareTab tab,
   String query, {
   bool everything = false,
 }) {
   final q = query.trim().toLowerCase();
   final source = switch (tab) {
-    SoftwareTab.installed => o.installedPackages,
-    SoftwareTab.available => o.availablePackages.where((p) => !p.isInstalled),
-    SoftwareTab.updates => o.upgradablePackages,
+    SoftwareTab.installed => o.installed,
+    SoftwareTab.available => o.available.where((p) => !p.installed),
+    SoftwareTab.updates => o.updates,
   };
   return [
     for (final p in source)
@@ -68,58 +69,20 @@ class PackageManagerScreen extends ConsumerStatefulWidget {
 }
 
 class _PackageManagerScreenState extends ConsumerState<PackageManagerScreen> {
-  PackageManagerOverview? _o;
-  bool _loading = true;
-  String? _error;
   SoftwareTab _tab = SoftwareTab.installed;
   String _q = '';
   bool _everything = false;
-  final _busy = <String>{};
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
-  }
+  PackagesNotifier get _n =>
+      ref.read(packagesProvider(ref.read(activeRouterIdProvider)).notifier);
 
-  Future<void> _load() async {
-    final app = ref.read(appStateProvider);
-    final res = await app.fetchPackageManagerOverview();
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      if (res.isSuccess) {
-        _o = res.data;
-        _error = null;
-        if (_o!.activeManager != app.capabilities?.packageEngine) {
-          app.updatePackageEngine(_o!.activeManager);
-        }
-      } else {
-        _error = res.isPermissionDenied
-            ? "This sign-in isn't allowed to manage software."
-            : "Keystone couldn't read the software list.";
-      }
-    });
-  }
+  PackageLists get _o =>
+      ref.read(packagesProvider(ref.read(activeRouterIdProvider))).lists;
 
-  Future<void> _run(
-    String key,
-    Future<RpcResult<String>> Function() work,
-  ) async {
-    setState(() => _busy.add(key));
-    RpcResult<String> res;
-    try {
-      res = await work();
-    } catch (e) {
-      res = RpcResult.failed(e.toString());
-    }
-    if (!mounted) return;
-    setState(() => _busy.remove(key));
-    if (res.isSuccess) {
-      await _load();
-      return;
-    }
-    final out = (res.data ?? res.errorMessage ?? '').trim();
+  Future<void> _run(PkgAction a, [String pkg = '']) async {
+    final res = await _n.act(a, pkg);
+    if (res.good || res.skipped || !mounted) return;
+    final out = res.output.trim();
     await ksSheet<void>(context, (c) {
       final ks = c.ks;
       final readOnly = out.toLowerCase().contains('read-only file system');
@@ -156,12 +119,12 @@ class _PackageManagerScreenState extends ConsumerState<PackageManagerScreen> {
   }
 
   String _free() {
-    final b = _o?.freeDiskSpace;
+    final b = _o.free;
     return b == null ? '' : '${sizeWords('$b') ?? '0 B'} free on the router';
   }
 
-  Future<void> _install(OpenWrtPackage p) async {
-    final size = sizeWords(p.size ?? p.repositorySize);
+  Future<void> _install(Pkg p) async {
+    final size = sizeWords(p.size);
     final ok = await ksConfirm(
       context,
       title: 'Install ${p.name}?',
@@ -174,34 +137,26 @@ class _PackageManagerScreenState extends ConsumerState<PackageManagerScreen> {
       ].where((l) => l.isNotEmpty).join('\n\n'),
       action: 'Install',
     );
-    if (ok && mounted) {
-      await _run(
-        p.name,
-        () => ref.read(appStateProvider).installPackage(p.name),
-      );
-    }
+    if (ok && mounted) await _run(PkgAction.install, p.name);
   }
 
-  Future<void> _remove(OpenWrtPackage p) async {
+  Future<void> _remove(Pkg p) async {
     final ok = await ksConfirm(
       context,
       title: 'Uninstall ${p.name}?',
-      body:
-          'Anything that needs it stops working. You can install it again '
-          'later.',
+      body: isSystemPart(p.name)
+          ? "This is part of the router's core. Removing it can stop the "
+                'router from starting or cut this app off, and fixing that '
+                'may need a recovery flash.'
+          : 'Anything that needs it stops working. You can install it again '
+                'later.',
       action: 'Uninstall',
       danger: true,
     );
-    if (ok && mounted) {
-      await _run(
-        p.name,
-        () => ref.read(appStateProvider).removePackage(p.name),
-      );
-    }
+    if (ok && mounted) await _run(PkgAction.remove, p.name);
   }
 
-  Future<void> _update(OpenWrtPackage p) =>
-      _run(p.name, () => ref.read(appStateProvider).upgradePackage(p.name));
+  Future<void> _update(Pkg p) => _run(PkgAction.upgrade, p.name);
 
   Future<void> _custom() async {
     final ctrl = TextEditingController();
@@ -232,15 +187,10 @@ class _PackageManagerScreenState extends ConsumerState<PackageManagerScreen> {
       );
     });
     ctrl.dispose();
-    if (target != null && mounted) {
-      await _run(
-        target,
-        () => ref.read(appStateProvider).installCustomPackage(target),
-      );
-    }
+    if (target != null && mounted) await _run(PkgAction.install, target);
   }
 
-  void _details(OpenWrtPackage p) => ksSheet<void>(context, (c) {
+  void _details(Pkg p) => ksSheet<void>(context, (c) {
     final ks = c.ks;
     Widget line(String k, String? v) => v == null || v.isEmpty
         ? const SizedBox.shrink()
@@ -270,7 +220,7 @@ class _PackageManagerScreenState extends ConsumerState<PackageManagerScreen> {
         line('Version', p.version),
         line('New version', p.newVersion),
         line('Size', sizeWords(p.installedSize ?? p.size)),
-        line('Needs', p.dependencies),
+        line('Needs', p.depends),
         line('Licence', p.license),
       ],
     );
@@ -279,159 +229,158 @@ class _PackageManagerScreenState extends ConsumerState<PackageManagerScreen> {
   @override
   Widget build(BuildContext context) {
     final ks = context.ks;
-    final o = _o;
-    final updates = o?.upgradablePackages.length ?? 0;
-    final list = o == null
-        ? const <OpenWrtPackage>[]
-        : softwareList(o, _tab, _q, everything: _everything);
+    final id = ref.watch(activeRouterIdProvider);
+    final st = ref.watch(packagesProvider(id));
+    final o = st.lists;
+    final updates = o.updates.length;
+    final list = softwareList(o, _tab, _q, everything: _everything);
 
-    return KsPage(
-      title: 'Software',
-      subtitle: o == null ? 'Add-ons on the router' : _free(),
-      onRefresh: _load,
-      actions: [
-        PopupMenuButton<int>(
-          tooltip: 'More',
-          color: ks.sheet,
-          onSelected: (v) => v == 0
-              ? _run(
-                  'lists',
-                  () => ref.read(appStateProvider).updatePackageLists(),
-                )
-              : _custom(),
-          itemBuilder: (_) => [
-            PopupMenuItem(
-              value: 0,
-              child: Text(
-                'Check for new software',
-                style: KeystoneType.body(ks.tx),
+    return VisibleWhile(
+      screen: 'module:packages',
+      child: KsPage(
+        title: 'Software',
+        subtitle: st.ready ? _free() : 'Add-ons on the router',
+        onRefresh: _n.refresh,
+        actions: [
+          PopupMenuButton<int>(
+            tooltip: 'More',
+            color: ks.sheet,
+            onSelected: (v) => v == 0 ? _run(PkgAction.update) : _custom(),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 0,
+                child: Text(
+                  'Check for new software',
+                  style: KeystoneType.body(ks.tx),
+                ),
               ),
-            ),
-            PopupMenuItem(
-              value: 1,
-              child: Text(
-                'Install by name or link',
-                style: KeystoneType.body(ks.tx),
-              ),
-            ),
-          ],
-        ),
-      ],
-      children: [
-        if (_loading)
-          const Padding(
-            padding: EdgeInsets.only(top: 48),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (_error != null)
-          KsNote(_error!, action: 'Try again', onAction: _load)
-        else ...[
-          if (_busy.contains('lists'))
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: LinearProgressIndicator(),
-            ),
-          KsChips<SoftwareTab>(
-            options: [
-              (SoftwareTab.installed, 'Installed'),
-              (SoftwareTab.available, 'Get more'),
-              (
-                SoftwareTab.updates,
-                updates == 0 ? 'Updates' : 'Updates · $updates',
+              PopupMenuItem(
+                value: 1,
+                child: Text(
+                  'Install by name or link',
+                  style: KeystoneType.body(ks.tx),
+                ),
               ),
             ],
-            selected: _tab,
-            onSelected: (t) => setState(() => _tab = t),
           ),
-          const SizedBox(height: 12),
-          KsSearchField(
-            hint: 'Find software',
-            onChanged: (v) => setState(() => _q = v),
-          ),
-          const SizedBox(height: 8),
-          if (list.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text(switch (_tab) {
-                SoftwareTab.updates => 'Everything is up to date.',
-                _ when _q.isNotEmpty => 'Nothing matches.',
-                SoftwareTab.available =>
-                  'Nothing new. Try "Check for new software" in the menu.',
-                SoftwareTab.installed => 'Nothing extra installed.',
-              }, style: KeystoneType.body(ks.mu)),
+        ],
+        children: [
+          if (st.loading)
+            const Padding(
+              padding: EdgeInsets.only(top: 48),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (st.error != null)
+            KsNote(st.error!, action: 'Try again', onAction: _n.refresh)
+          else ...[
+            if (st.busy.contains('lists') || st.reading)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: LinearProgressIndicator(),
+              ),
+            KsChips<SoftwareTab>(
+              options: [
+                (SoftwareTab.installed, 'Installed'),
+                (SoftwareTab.available, 'Get more'),
+                (
+                  SoftwareTab.updates,
+                  updates == 0 ? 'Updates' : 'Updates · $updates',
+                ),
+              ],
+              selected: _tab,
+              onSelected: (t) => setState(() => _tab = t),
             ),
-          for (final p in list.take(300))
-            KsRow(
-              title: p.name,
-              subtitle: [
-                p.hasUpdate && p.newVersion != null
-                    ? '${p.version} → ${p.newVersion}'
-                    : p.version,
-                if (p.description.isNotEmpty) shortAbout(p.description),
-              ].join(' · '),
-              chevron: false,
-              onTap: () => _details(p),
-              trailing: _busy.contains(p.name)
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : switch (_tab) {
-                      SoftwareTab.available => TextButton(
-                        onPressed: () => _install(p),
-                        child: const Text('Install'),
-                      ),
-                      SoftwareTab.updates => TextButton(
-                        onPressed: () => _update(p),
-                        child: const Text('Update'),
-                      ),
-                      SoftwareTab.installed =>
-                        isCorePackage(p.name)
-                            ? null
-                            : PopupMenuButton<int>(
-                                tooltip: 'More',
-                                color: ks.sheet,
-                                icon: Icon(
-                                  Icons.more_vert_rounded,
-                                  color: ks.mu,
-                                ),
-                                onSelected: (v) =>
-                                    v == 0 ? _update(p) : _remove(p),
-                                itemBuilder: (_) => [
-                                  if (p.hasUpdate)
+            const SizedBox(height: 12),
+            KsSearchField(
+              hint: 'Find software',
+              onChanged: (v) => setState(() => _q = v),
+            ),
+            const SizedBox(height: 8),
+            if (list.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Text(switch (_tab) {
+                  SoftwareTab.updates => 'Everything is up to date.',
+                  _ when _q.isNotEmpty => 'Nothing matches.',
+                  SoftwareTab.available =>
+                    'Nothing new. Try "Check for new software" in the menu.',
+                  SoftwareTab.installed => 'Nothing extra installed.',
+                }, style: KeystoneType.body(ks.mu)),
+              ),
+            for (final p in list.take(300))
+              KsRow(
+                title: p.name,
+                subtitle: [
+                  p.hasUpdate && p.newVersion != null
+                      ? '${p.version} → ${p.newVersion}'
+                      : p.version,
+                  if (p.description.isNotEmpty) shortAbout(p.description),
+                ].join(' · '),
+                chevron: false,
+                onTap: () => _details(p),
+                trailing: st.busy.contains(p.name)
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : switch (_tab) {
+                        SoftwareTab.available => TextButton(
+                          onPressed: () => _install(p),
+                          child: const Text('Install'),
+                        ),
+                        SoftwareTab.updates => TextButton(
+                          onPressed: () => _update(p),
+                          child: const Text('Update'),
+                        ),
+                        SoftwareTab.installed =>
+                          isCorePackage(p.name)
+                              ? null
+                              : PopupMenuButton<int>(
+                                  tooltip: 'More',
+                                  color: ks.sheet,
+                                  icon: Icon(
+                                    LucideIcons.ellipsisVertical,
+                                    color: ks.mu,
+                                  ),
+                                  onSelected: (v) =>
+                                      v == 0 ? _update(p) : _remove(p),
+                                  itemBuilder: (_) => [
+                                    if (p.hasUpdate)
+                                      PopupMenuItem(
+                                        value: 0,
+                                        child: Text(
+                                          'Update',
+                                          style: KeystoneType.body(ks.tx),
+                                        ),
+                                      ),
                                     PopupMenuItem(
-                                      value: 0,
+                                      value: 1,
                                       child: Text(
-                                        'Update',
-                                        style: KeystoneType.body(ks.tx),
+                                        'Uninstall',
+                                        style: KeystoneType.body(ks.bad),
                                       ),
                                     ),
-                                  PopupMenuItem(
-                                    value: 1,
-                                    child: Text(
-                                      'Uninstall',
-                                      style: KeystoneType.body(ks.bad),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                    },
-            ),
-          if (list.length > 300)
-            Text(
-              'Showing 300 of ${list.length}. Search to narrow it down.',
-              style: KeystoneType.caption(ks.mu),
-            ),
-          if (_tab != SoftwareTab.updates)
-            KsSwitchRow(
-              title: 'Show system parts',
-              subtitle: 'Libraries, drivers and the core of the router',
-              value: _everything,
-              onChanged: (v) => setState(() => _everything = v),
-            ),
+                                  ],
+                                ),
+                      },
+              ),
+            if (list.length > 300)
+              Text(
+                'Showing 300 of ${list.length}. Search to narrow it down.',
+                style: KeystoneType.caption(ks.mu),
+              ),
+            if (_tab != SoftwareTab.updates)
+              KsSwitchRow(
+                leading: const Icon(LucideIcons.cpu),
+                title: 'Show system parts',
+                subtitle: 'Libraries, drivers and the core of the router',
+                value: _everything,
+                onChanged: (v) => setState(() => _everything = v),
+              ),
+          ],
         ],
-      ],
+      ),
     );
   }
 }

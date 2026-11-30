@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yet_another_luci_app/utils/error_words.dart';
+import 'package:keystone/utils/error_words.dart';
 
 void main() {
   test('errorWords turns raw errors into plain sentences', () {
