@@ -83,6 +83,11 @@ class SourcePicker implements RouterSource {
       final off =
           (error.kind == CoreErrorKind.notFound && error.agentCode == null) ||
           error.kind == CoreErrorKind.denied;
+      if (error.kind == CoreErrorKind.notFound &&
+          error.agentCode == null &&
+          generation == _generation) {
+        agentHint = 'missing';
+      }
       if (!off) {
         final transient =
             error.kind == CoreErrorKind.methodMissing ||

@@ -49,7 +49,8 @@ actually check day to day: is the internet up, who's connected, how fast it is, 
 It reads like a consumer router app, without hiding what OpenWrt can do.
 
 It talks to the router the same way LuCI does, over ubus and rpcd, so there's nothing to
-install on the router to get started. There's no account, no ads and no tracking, and your
+install on the router to get started. Add [`keystone-agent`](#add-ons) and each screen loads in
+one request instead of many. There's no account, no ads and no tracking, and your
 router passwords stay in the phone's secure storage.
 
 ## Features
@@ -64,7 +65,7 @@ router passwords stay in the phone's secure storage.
 | **DHCP and DNS** | Leases, fixed addresses and DNS settings |
 | **Diagnostics** | Finds connection problems step by step, plus ping, traceroute and DNS speed |
 | **Packages** | Search, install and remove with `opkg` or `apk` |
-| **Router care** | Logs, services, scheduled tasks, backups and firmware upgrades |
+| **Router care** | Logs, services, scheduled tasks, backups and firmware upgrades from a file |
 | **SSH terminal** | For everything else, with saved commands |
 
 <details>
@@ -207,6 +208,10 @@ They're optional, and Keystone can install, update and remove them for you under
 | Package | What it adds |
 | --- | --- |
 | [`keystone-history`](https://github.com/Perz3us/keystone-packages#keystone-history) | Records signal, ping and data use on the router, so History has graphs even while the app is closed |
+| [`keystone-agent`](https://github.com/Perz3us/keystone-packages#keystone-agent) | Answers each screen in one request instead of many, so Keystone is faster and the router does less work |
+| [`keystone-alerts`](https://github.com/Perz3us/keystone-packages#keystone-alerts) | Watches for outages, weak signal, new devices and data use, and notifies your phone. Needs `keystone-history` |
+| [`keystone-devices`](https://github.com/Perz3us/keystone-packages#keystone-devices) | Adds up each device's data for your billing period, even while the phone is away. Needs `keystone-history` |
+| [`keystone-cellguard`](https://github.com/Perz3us/keystone-packages#keystone-cellguard) | Removes a cell lock that leaves the router offline. Needs `keystone-history` |
 
 Both `apk` and `opkg` routers are supported. To install a package by hand, download it from the
 [keystone-packages releases](https://github.com/Perz3us/keystone-packages/releases).

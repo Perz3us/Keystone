@@ -29,6 +29,12 @@ List<Addon> addonsFor(Ubus bus, {NoobRunner? write}) {
   final guard = helper('keystone-cellguard');
   return [
     Addon(
+      name: agentText.name,
+      about: 'Each screen loads in one request',
+      helper: helper('keystone-agent'),
+      open: (c, h) => showHelperSheet(c, h, text: agentText),
+    ),
+    Addon(
       name: signalHistoryText.name,
       about: 'Signal, line ping and data over time',
       helper: helper(),

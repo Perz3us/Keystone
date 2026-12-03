@@ -192,7 +192,7 @@ void main() {
         expect(agent.calls, ['info']);
         expect(rpcd.calls, ['info', 'home', 'devices', 'router']);
         expect((await picker.info()).origin, Origin.rpcd);
-        expect(picker.agentHint, isNull);
+        expect(picker.agentHint, status == 4 ? 'missing' : isNull);
       },
     );
   }

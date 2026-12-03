@@ -12,11 +12,13 @@ class RestartForm extends StatefulWidget {
     required this.guarded,
     this.current,
     required this.onSave,
+    this.onInstall,
   });
 
   final bool guarded;
   final String? current;
   final Future<void> Function(String? line) onSave;
+  final VoidCallback? onInstall;
 
   @override
   State<RestartForm> createState() => _RestartFormState();
@@ -82,6 +84,14 @@ class _RestartFormState extends State<RestartForm> {
                     'upgrades, and to restart only the modem.',
           style: KeystoneType.caption(ks.mu),
         ),
+        if (!widget.guarded && widget.onInstall != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: widget.onInstall,
+              child: const Text('Install signal history'),
+            ),
+          ),
         const SizedBox(height: 20),
         FilledButton(
           onPressed: _busy

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.0
+
+- Keystone is rebuilt from the ground up, with the same features, and screens load faster
+- With the new keystone-agent package on the router, each screen loads in one request instead of many. Install it from More > Add-ons > Faster screens. Without it, Keystone works as before
+- On a router without keystone-agent, Keystone offers to install it once. Pick Install, Not now, or Don't ask again
+- Nightly restart offers to install signal history when it's missing
+- Home, Devices, Wi-Fi, More and the share sheet are redesigned, and every screen now uses the same rows, icons and spacing
+- Passwall and Passwall2 match the rest of the app, and sending the router's own traffic through a node asks first and needs a node chosen
+- Traffic per device shows each device's data on the right, with the billing period named once at the top
+- Backup and firmware is simpler: one row copies a flash partition, and installing firmware is from a file only
+- Checking online for newer firmware is gone. It could install official OpenWrt over custom firmware and leave the router unable to start
+- Keystone warns before turning on hardware fast path, stopping a service the router needs, or uninstalling a core package
+- The speed test reports the right numbers again
+- Dark mode fixes across the app
+
 ## 1.1.2
 
 - Locking a cell locks just that cell, and carrier aggregation keeps working

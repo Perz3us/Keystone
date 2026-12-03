@@ -6,6 +6,9 @@ import 'package:keystone/core/poll/visibility.dart';
 import 'package:keystone/core/providers.dart';
 import 'package:keystone/design/keystone_tokens.dart';
 import 'package:keystone/modules/services_system/restart_preset.dart';
+import 'package:keystone/modules/noobwrt/history/helper_installer.dart';
+import 'package:keystone/modules/noobwrt/history/helper_sheet.dart';
+import 'package:keystone/modules/noobwrt/noob_rpc.dart';
 import 'package:keystone/modules/services_system/screens/restart_sheet.dart';
 import 'package:keystone/widgets/keystone/ks_kit.dart';
 
@@ -309,6 +312,16 @@ class _CronScreenState extends ConsumerState<CronScreen> {
       (c) => RestartForm(
         guarded: guarded,
         current: current?.raw,
+        onInstall: () {
+          Navigator.of(c).pop();
+          showHelperSheet(
+            context,
+            HelperInstaller(
+              noobBus(ref),
+              write: ref.read(writeQueueProvider).run,
+            ),
+          );
+        },
         onSave: (line) async {
           await _write([
             for (final j in all)

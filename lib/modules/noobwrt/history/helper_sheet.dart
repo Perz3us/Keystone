@@ -72,6 +72,18 @@ const devicesText = AddonText(
       'install it again.',
 );
 
+const agentText = AddonText(
+  name: 'Faster screens',
+  about:
+      'Lets each screen load in one request instead of many, so Keystone is '
+      'quicker and the router does less work. It adds no background service.',
+  removeBody:
+      'Keystone goes back to asking the router many times per screen. '
+      'Everything still works, just slower.',
+);
+
+const agentPromptOffKey = 'agent_prompt_off';
+
 const cellGuardText = AddonText(
   name: 'Cell guard',
   about:

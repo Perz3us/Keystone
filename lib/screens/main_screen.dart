@@ -19,6 +19,8 @@ import 'package:keystone/design/keystone_tokens.dart';
 import 'package:keystone/l10n/app_localizations.dart';
 import 'package:keystone/modules/noobwrt/addons/addons.dart';
 import 'package:keystone/modules/noobwrt/alerts/alerts_screen.dart';
+import 'package:keystone/modules/noobwrt/history/helper_installer.dart';
+import 'package:keystone/modules/noobwrt/history/helper_sheet.dart';
 import 'package:keystone/modules/noobwrt/noob_rpc.dart';
 import 'package:keystone/screens/devices/devices_tab.dart';
 import 'package:keystone/screens/home/home_tab.dart';
@@ -29,6 +31,7 @@ import 'package:keystone/utils/app_update.dart';
 import 'package:keystone/utils/os_platform_integration.dart';
 import 'package:keystone/widgets/keystone/ks_kit.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const Curve _ease = Cubic(0.25, 1, 0.5, 1);
 
@@ -57,6 +60,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   bool _leaving = false;
   String? _shownRouter;
   String? _addonsFor;
+  final Set<String> _agentAsked = {};
   int _lastRetry = 0;
   StreamSubscription<bool>? _backNews;
 
@@ -109,6 +113,53 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       if (alertTaps.value > 0) _alertTapped();
       _onSession(ref.read(sessionProvider).valueOrNull);
     }
+  }
+
+  Future<void> _askAgent() async {
+    final id = ref.read(activeRouterIdProvider);
+    if (id == null || ref.read(reviewerProvider) || !_agentAsked.add(id)) {
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(agentPromptOffKey) ?? false) return;
+    if (!mounted) return;
+    final pick = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Install ${agentText.name}?'),
+        content: const Text(
+          "This router doesn't have keystone-agent. With it, each screen "
+          'loads in one request instead of many. Everything still works '
+          'without it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(c).pop('never'),
+            child: const Text("Don't ask again"),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(c).pop('install'),
+            child: const Text('Install'),
+          ),
+        ],
+      ),
+    );
+    if (pick == 'never') await prefs.setBool(agentPromptOffKey, true);
+    if (pick != 'install' || !mounted) return;
+    await showHelperSheet(
+      context,
+      HelperInstaller(
+        noobBus(ref),
+        package: 'keystone-agent',
+        write: ref.read(writeQueueProvider).run,
+      ),
+      text: agentText,
+    );
+    if (mounted) ref.invalidate(sourceProvider);
   }
 
   void _backOnline(bool success) {
@@ -260,6 +311,9 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       sessionProvider,
       (_, next) => _onSession(next.valueOrNull),
     );
+    ref.listen<AsyncValue<Caps>>(capsProvider, (_, next) {
+      if (next.valueOrNull?.agentHint == 'missing') unawaited(_askAgent());
+    });
     ref.listen<int>(activeTabProvider, (_, next) {
       if (next != _tab) _select(next);
     });

@@ -50,6 +50,7 @@ class _AddonsScreenState extends ConsumerState<AddonsScreen> {
 
   Future<void> _open(Addon a) async {
     await a.open(context, a.helper);
+    if (a.helper.package == 'keystone-agent') ref.invalidate(sourceProvider);
     if (mounted) await _check();
   }
 
