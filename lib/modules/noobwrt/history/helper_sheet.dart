@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:keystone/core/providers.dart';
 import 'package:keystone/design/keystone_tokens.dart';
@@ -506,6 +507,7 @@ class _HistoryRowState extends ConsumerState<HistoryRow> {
 
   @override
   Widget build(BuildContext context) => KsRow(
+    leading: const Icon(LucideIcons.chartLine),
     title: 'History',
     subtitle: 'Signal, line ping and data over time',
     trailing: _busy
