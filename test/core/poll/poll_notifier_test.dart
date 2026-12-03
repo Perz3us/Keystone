@@ -156,6 +156,9 @@ void main() {
   test('overlapping ticks are skipped', () async {
     show();
     await settle();
+    for (var i = 0; i < 100 && timers.live == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     source.gate = Completer<void>();
     timers.fire();
     await settle();
