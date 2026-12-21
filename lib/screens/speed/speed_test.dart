@@ -90,7 +90,6 @@ class SpeedTestProgress {
 
   static SpeedTestProgress parse(String output, {String? errors}) {
     final lines = output.split('\n');
-    if (!output.endsWith('\n')) lines.removeLast();
     var phase = SpeedPhase.starting;
     double? live, progress, ping, jitter, down, up, loss, downLoaded, upLoaded;
     String? isp, server, ip, url, failure;
@@ -201,7 +200,10 @@ class SpeedTestProgress {
       try {
         row = _map(jsonDecode(line));
       } catch (_) {
-        if (phase == SpeedPhase.starting) return line;
+        if (line.startsWith('Speed test exited with status ')) return line;
+        if (phase == SpeedPhase.starting && !line.startsWith('[warning]')) {
+          return line;
+        }
         continue;
       }
       if (row != null && row['type'] == 'log' && row['level'] == 'error') {

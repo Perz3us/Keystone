@@ -35,7 +35,7 @@ String _stamp(DateTime at) =>
     '${at.minute.toString().padLeft(2, '0')}';
 
 double _fill(double mbps) =>
-    (math.log(1 + math.max(0, mbps)) / math.ln10 / 3.00043).clamp(0.0, 1.0);
+    math.log(1 + mbps.clamp(0, 1000) / 5) / math.log(201);
 
 class SpeedView extends StatelessWidget {
   const SpeedView({
@@ -162,6 +162,8 @@ class SpeedView extends StatelessWidget {
         Expanded(
           child: _Tile(
             label: 'Download',
+            icon: LucideIcons.arrowDown,
+            accent: ks.ac,
             value: down == null ? '—' : _n(down),
             unit: 'Mbps',
             active: phase == SpeedPhase.download,
@@ -171,6 +173,8 @@ class SpeedView extends StatelessWidget {
         Expanded(
           child: _Tile(
             label: 'Upload',
+            icon: LucideIcons.arrowUp,
+            accent: ks.ok,
             value: up == null ? '—' : _n(up),
             unit: 'Mbps',
             active: phase == SpeedPhase.upload,
@@ -180,6 +184,8 @@ class SpeedView extends StatelessWidget {
         Expanded(
           child: _Tile(
             label: 'Ping',
+            icon: LucideIcons.activity,
+            accent: ks.warn,
             value: ping == null ? '—' : _ms(ping),
             unit: jitter == null ? ' ' : 'Jitter ${_ms(jitter)}',
             active: phase == SpeedPhase.ping,
@@ -272,6 +278,8 @@ class SpeedView extends StatelessWidget {
 
 class _Tile extends StatelessWidget {
   const _Tile({
+    required this.icon,
+    required this.accent,
     required this.label,
     required this.value,
     required this.unit,
@@ -279,6 +287,8 @@ class _Tile extends StatelessWidget {
   });
 
   final String label;
+  final IconData icon;
+  final Color accent;
   final String value;
   final String unit;
   final bool active;
@@ -289,14 +299,23 @@ class _Tile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
       decoration: BoxDecoration(
-        color: active ? ks.acSoft : ks.node,
+        color: active
+            ? Color.alphaBlend(accent.withValues(alpha: 0.11), ks.node)
+            : ks.node,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: active ? ks.ac : ks.line),
+        border: Border.all(color: active ? accent : ks.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: KeystoneType.caption(ks.tx2)),
+          Wrap(
+            spacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Icon(icon, size: 15, color: accent),
+              Text(label, style: KeystoneType.caption(ks.tx2)),
+            ],
+          ),
           const SizedBox(height: 4),
           FittedBox(
             fit: BoxFit.scaleDown,
@@ -326,8 +345,13 @@ class _Gauge extends StatelessWidget {
     final ks = context.ks;
     final run = progress;
     final still = MediaQuery.disableAnimationsOf(context);
+    final scaleStyle = KeystoneType.caption(ks.mu).copyWith(height: 1);
     final failed = run?.phase == SpeedPhase.failed;
-    final uploading = run?.phase == SpeedPhase.upload;
+    final accent = switch (run?.phase) {
+      SpeedPhase.upload => ks.ok,
+      SpeedPhase.ping => ks.warn,
+      _ => ks.ac,
+    };
     final shown = switch (run?.phase) {
       SpeedPhase.download || SpeedPhase.upload => run!.liveMbps,
       SpeedPhase.done => run!.downMbps,
@@ -342,55 +366,69 @@ class _Gauge extends StatelessWidget {
       SpeedPhase.done => 'Download',
       _ => null,
     };
-    return SizedBox(
-      width: 280,
-      height: 232,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          TweenAnimationBuilder<double>(
-            tween: Tween<double>(end: shown == null ? 0 : _fill(shown)),
-            duration: still ? Duration.zero : const Duration(milliseconds: 900),
-            builder: (context, fill, _) => TweenAnimationBuilder<double>(
-              tween: Tween<double>(end: phaseProgress ?? 0),
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: SizedBox(
+        width: 320,
+        height: 252,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: shown == null ? 0 : _fill(shown)),
               duration: still
                   ? Duration.zero
-                  : const Duration(milliseconds: 900),
-              builder: (context, inner, _) => CustomPaint(
-                size: const Size(280, 232),
-                painter: _GaugePainter(
-                  fill: fill,
-                  inner: inner,
-                  track: ks.line,
-                  color: uploading ? ks.ok : ks.ac,
-                  label: ks.mu,
+                  : const Duration(milliseconds: 380),
+              curve: Curves.easeOutCubic,
+              builder: (context, fill, _) => TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: phaseProgress ?? 0),
+                duration: still
+                    ? Duration.zero
+                    : const Duration(milliseconds: 380),
+                builder: (context, inner, _) => CustomPaint(
+                  size: const Size(320, 252),
+                  painter: _GaugePainter(
+                    fill: fill,
+                    inner: inner,
+                    track: ks.line,
+                    color: accent,
+                    scaleStyle: scaleStyle,
+                  ),
                 ),
               ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (failed)
-                  Icon(LucideIcons.circleAlert, size: 52, color: ks.bad)
-                else ...[
-                  Text(
-                    shown == null ? '—' : _n(shown),
-                    style: KeystoneType.headline(ks.tx).copyWith(
-                      fontSize: 52,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  Text('Mbps', style: KeystoneType.secondary(ks.tx2)),
-                  if (caption != null)
-                    Text(caption, style: KeystoneType.caption(ks.mu)),
-                ],
-              ],
+            Positioned(
+              top: 158,
+              bottom: 0,
+              left: 46,
+              right: 46,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.topCenter,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (failed)
+                      Icon(LucideIcons.circleAlert, size: 52, color: ks.bad)
+                    else ...[
+                      Text(
+                        shown == null ? '—' : _n(shown),
+                        style: KeystoneType.headline(ks.tx).copyWith(
+                          fontSize: 46,
+                          height: 1.1,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      Text('Mbps', style: KeystoneType.secondary(ks.tx2)),
+                      if (caption != null)
+                        Text(caption, style: KeystoneType.caption(ks.tx2)),
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -402,49 +440,105 @@ class _GaugePainter extends CustomPainter {
     required this.inner,
     required this.track,
     required this.color,
-    required this.label,
+    required this.scaleStyle,
   });
 
   final double fill;
   final double inner;
   final Color track;
   final Color color;
-  final Color label;
+  final TextStyle scaleStyle;
 
-  static const double _start = 5 * math.pi / 6;
-  static const double _sweep = 4 * math.pi / 3;
+  static const double _start = 11 * math.pi / 12;
+  static const double _sweep = 7 * math.pi / 6;
+  static const _marks = [
+    0.0,
+    5.0,
+    10.0,
+    20.0,
+    50.0,
+    100.0,
+    200.0,
+    500.0,
+    1000.0,
+  ];
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, 116);
-    const radius = 96.0;
+    final center = Offset(size.width / 2, 142);
+    const radius = 116.0;
     final ring = Rect.fromCircle(center: center, radius: radius);
     Paint stroke(Color c, double width) => Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeWidth = width
       ..color = c;
-    canvas.drawArc(ring, _start, _sweep, false, stroke(track, 14));
+    canvas.drawArc(
+      ring,
+      _start,
+      _sweep,
+      true,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [color.withValues(alpha: 0), color.withValues(alpha: 0.09)],
+          stops: const [0.38, 1],
+        ).createShader(ring),
+    );
+    canvas.drawArc(ring, _start, _sweep, false, stroke(track, 9));
     if (fill > 0) {
-      canvas.drawArc(ring, _start, _sweep * fill, false, stroke(color, 14));
+      final arc = stroke(color, 9)
+        ..shader = SweepGradient(
+          transform: const GradientRotation(_start - 0.05),
+          endAngle: _sweep * fill + 0.05,
+          colors: [color.withValues(alpha: 0.48), color],
+        ).createShader(ring);
+      canvas.drawArc(ring, _start, _sweep * fill, false, arc);
     }
-    final thin = Rect.fromCircle(center: center, radius: 78);
+    final thin = Rect.fromCircle(center: center, radius: 86);
     canvas.drawArc(thin, _start, _sweep, false, stroke(track, 3));
     if (inner > 0) {
       canvas.drawArc(thin, _start, _sweep * inner, false, stroke(color, 3));
     }
-    for (final mark in const [0.0, 10.0, 100.0, 1000.0]) {
+    for (final (i, mark) in _marks.indexed) {
       final angle = _start + _sweep * _fill(mark);
-      final at = center + Offset.fromDirection(angle, radius + 18);
+      final next = i + 1 < _marks.length ? _marks[i + 1] : mark;
+      for (var j = 0; j < (next == mark ? 1 : 5); j++) {
+        final fraction = _fill(mark + (next - mark) * j / 5);
+        final direction = Offset.fromDirection(_start + _sweep * fraction);
+        canvas.drawLine(
+          center + direction * (j == 0 ? 95 : 102),
+          center + direction * 107,
+          stroke(fraction <= fill ? color : scaleStyle.color!, j == 0 ? 2 : 1),
+        );
+      }
       final text = TextPainter(
-        text: TextSpan(
-          text: mark.round().toString(),
-          style: TextStyle(color: label, fontSize: 10),
-        ),
+        text: TextSpan(text: mark.round().toString(), style: scaleStyle),
         textDirection: TextDirection.ltr,
       )..layout();
+      final gap = 12 + math.max(text.height, text.width) / 2;
+      final at = center + Offset.fromDirection(angle, radius + gap);
       text.paint(canvas, at - Offset(text.width / 2, text.height / 2));
+      text.dispose();
     }
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(_start + _sweep * fill);
+    final needle = Path()
+      ..moveTo(-9, -4)
+      ..lineTo(107, -0.9)
+      ..lineTo(107, 0.9)
+      ..lineTo(-9, 4)
+      ..close();
+    final paint = Paint()..color = color;
+    canvas.drawPath(needle, paint);
+    canvas.drawCircle(
+      Offset.zero,
+      14,
+      Paint()..color = color.withValues(alpha: 0.15),
+    );
+    canvas.drawCircle(Offset.zero, 9, paint);
+    canvas.drawCircle(Offset.zero, 4.5, Paint()..color = track);
+    canvas.restore();
   }
 
   @override
@@ -452,5 +546,6 @@ class _GaugePainter extends CustomPainter {
       old.fill != fill ||
       old.inner != inner ||
       old.color != color ||
+      old.scaleStyle != scaleStyle ||
       old.track != track;
 }

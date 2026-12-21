@@ -86,6 +86,12 @@ Rig rig({
     if (name == 'file.read' && params['path'] == guardPath) {
       return {'data': guardScript};
     }
+    if (name == 'file.stat' && params['path'] == '/etc/config/parental') {
+      return {'type': 'file'};
+    }
+    if (name == 'file.read' && params['path'] == '/etc/crontabs/root') {
+      return {'data': '$guardCron\n'};
+    }
     return CoreError.notFound();
   });
   final dir = Directory.systemTemp.createTempSync('parental');
@@ -329,6 +335,7 @@ void main() {
         'parental': {
           's1': {...sam, 'daily_time_limit_minutes': '60'},
           's2': {...sam, 'daily_time_limit_minutes': '60'},
+          's3': {...sam, 'daily_time_limit_minutes': '60'},
         },
       },
       handler: (name, params) => switch ((name, params['path'])) {
@@ -337,6 +344,7 @@ void main() {
         },
         ('file.read', '/tmp/parental_used_s1') => {'data': '20200501:30\n'},
         ('file.read', '/tmp/parental_used_s2') => {'data': '$phoneStamp:50\n'},
+        ('file.read', '/etc/parental_used_s3') => {'data': '20200501:60\n'},
         _ => null,
       },
     );
@@ -347,7 +355,7 @@ void main() {
     for (var i = 0; i < 20; i++) {
       await pumpEventQueue();
     }
-    expect(r.c.read(parentalProvider('r1')).used, {'s1': 30});
+    expect(r.c.read(parentalProvider('r1')).used, {'s1': 30, 's3': 60});
   });
 
   test('the cached reply shows before the router answers', () async {

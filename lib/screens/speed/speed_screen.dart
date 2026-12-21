@@ -101,7 +101,7 @@ class _SpeedScreenState extends ConsumerState<SpeedScreen> {
     if (_session == null) return;
     try {
       final out = await _sh(
-        '[ -x $_binary ] && echo yes; pidof ookla-speedtest',
+        '[ -x $_binary ] && echo yes; pidof ookla-speedtest || :',
       );
       if (!mounted || round != _round) return;
       final lines = out.split('\n').map((l) => l.trim());
@@ -129,14 +129,15 @@ class _SpeedScreenState extends ConsumerState<SpeedScreen> {
           .read(writeQueueProvider)
           .run(
             () => _sh(
-              ': > $_outFile; : > $_errFile; '
-              'run="$_binary --accept-license --accept-gdpr --format=jsonl '
-              '--progress=yes </dev/null >$_outFile 2>$_errFile"; '
+              'echo > $_outFile; echo > $_errFile; '
+              'run=\'$_binary --accept-license --accept-gdpr --format=jsonl '
+              '--progress=yes </dev/null >>$_outFile 2>>$_errFile '
+              '|| echo "Speed test exited with status \$?" >>$_errFile\'; '
               'if command -v start-stop-daemon >/dev/null; then '
               'rm -f /tmp/keystone_speedtest.pid; '
               'start-stop-daemon -S -b -m -p /tmp/keystone_speedtest.pid '
               '-x /bin/sh -- -c "\$run"; '
-              'else eval "\$run &"; fi',
+              'else /bin/sh -c "\$run" </dev/null >/dev/null 2>&1 & fi',
             ),
           );
     } catch (error) {
@@ -181,11 +182,16 @@ class _SpeedScreenState extends ConsumerState<SpeedScreen> {
         continue;
       }
       try {
-        final out = await _read(_outFile);
+        final out = _lastLength > 0
+            ? await _read(_outFile)
+            : await _read(_outFile).catchError((Object _) => '');
+        if (!mounted || round != _round) return;
         _stalled = out.length == _lastLength ? _stalled + 1 : 0;
         _lastLength = out.length;
         final starting = _progress?.phase == SpeedPhase.starting;
-        final err = starting || _stalled >= 3 ? await _read(_errFile) : '';
+        final err = starting || _stalled >= 3
+            ? await _read(_errFile).catchError((Object _) => '')
+            : '';
         if (!mounted || round != _round) return;
         final next = SpeedTestProgress.parse(out, errors: err);
         if (await _show(next, round)) return;

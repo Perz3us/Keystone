@@ -69,6 +69,7 @@ class _FakeSession extends Session {
     if (method == 'read') {
       reads++;
       final path = params['path'] as String;
+      if (path.endsWith('.err') && err.isEmpty) throw StateError('empty');
       return {'data': path.endsWith('.err') ? err : out};
     }
     final script = (params['params'] as List).last as String;
@@ -189,6 +190,16 @@ void main() {
     final reads = session.reads;
     await t.pump(const Duration(seconds: 1));
     expect(session.reads, reads);
+  });
+
+  testWidgets('a complete result needs neither stderr nor a trailing newline', (
+    t,
+  ) async {
+    session.running = true;
+    session.out = _result.trimRight();
+    await open(t);
+    await t.pump(const Duration(milliseconds: 150));
+    expect(find.text('Test again'), findsOneWidget);
   });
 
   testWidgets('a test that never ends fails after the limit', (t) async {

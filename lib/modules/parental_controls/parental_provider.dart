@@ -147,17 +147,26 @@ class ParentalNotifier
         if (p.hasLimit) p,
     ];
     if (limited.isEmpty) return;
+    Future<void> readUsage(String id) async {
+      for (final dir in ['/tmp', '/etc']) {
+        try {
+          final reply = await bus.call('file', 'read', {
+            'path': '$dir/parental_used_$id',
+          });
+          final data = reply['data'];
+          if (data is String && usedEntry(data) != null) {
+            files[id] = data;
+            return;
+          }
+        } catch (_) {}
+      }
+    }
+
     await Future.wait([
       bus
           .call('system', 'info', const {})
           .then((r) => localtime = r['localtime'], onError: (Object _) {}),
-      for (final p in limited)
-        bus.call('file', 'read', {'path': '/tmp/parental_used_${p.id}'}).then((
-          r,
-        ) {
-          final t = r['data'];
-          if (t is String) files[p.id] = t;
-        }, onError: (Object _) {}),
+      for (final p in limited) readUsage(p.id),
     ]);
     final next = usedToday(files, routerDay(localtime));
     if (!_sameMap(next, _used)) {

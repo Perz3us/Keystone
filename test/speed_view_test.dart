@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:keystone/design/keystone_theme.dart';
@@ -11,6 +13,8 @@ Future<List<String>> _pump(
   bool mobileData = false,
   List<SpeedResult> history = const [],
   double textScale = 1,
+  bool reducedMotion = false,
+  Duration elapsed = const Duration(milliseconds: 500),
 }) async {
   final calls = <String>[];
   t.view.physicalSize = const Size(390, 844);
@@ -20,9 +24,10 @@ Future<List<String>> _pump(
     MaterialApp(
       theme: keystoneDark(),
       builder: (c, child) => MediaQuery(
-        data: MediaQuery.of(
-          c,
-        ).copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(c).copyWith(
+          textScaler: TextScaler.linear(textScale),
+          disableAnimations: reducedMotion,
+        ),
         child: child!,
       ),
       home: Scaffold(
@@ -37,11 +42,56 @@ Future<List<String>> _pump(
       ),
     ),
   );
-  await t.pump(const Duration(milliseconds: 500));
+  await t.pump(elapsed);
   return calls;
 }
 
 void main() {
+  testWidgets('needle sweeps with speed and respects reduced motion', (
+    t,
+  ) async {
+    final dial = find.byWidgetPredicate(
+      (w) => w is CustomPaint && w.size == const Size(320, 252),
+    );
+    const start = 11 * math.pi / 12;
+    const end = start + 7 * math.pi / 6;
+    await _pump(t);
+    expect(
+      dial,
+      paints
+        ..rotate(angle: start)
+        ..path(),
+    );
+    await _pump(
+      t,
+      progress: const SpeedTestProgress(
+        phase: SpeedPhase.download,
+        liveMbps: 1200,
+      ),
+      elapsed: const Duration(milliseconds: 100),
+    );
+    expect(dial, isNot(paints..rotate(angle: end)));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(
+      dial,
+      paints
+        ..rotate(angle: end)
+        ..path(),
+    );
+    await _pump(
+      t,
+      reducedMotion: true,
+      elapsed: Duration.zero,
+      progress: const SpeedTestProgress(phase: SpeedPhase.upload, liveMbps: 0),
+    );
+    expect(
+      dial,
+      paints
+        ..rotate(angle: start)
+        ..path(),
+    );
+  });
+
   testWidgets('before a test: what it measures and Start', (t) async {
     final calls = await _pump(t, mobileData: true);
     expect(find.text('Speed test'), findsOneWidget);

@@ -43,10 +43,14 @@ Rig rig({
     }
     if (name == 'file.stat') {
       final path = params['path'];
+      if (path == '/etc/config/parental') return {'type': 'file'};
       if (path == conntrackPath && conntrack) return {'type': 'file'};
       return CoreError.notFound();
     }
     if (name == 'file.read') {
+      if (params['path'] == '/etc/crontabs/root' && guard) {
+        return {'data': '$guardCron\n'};
+      }
       if (params['path'] == guardPath && guard) {
         return {'data': guardScript};
       }
@@ -187,10 +191,36 @@ void main() {
     },
   );
 
+  test('creates a missing parental config before adding a profile', () async {
+    final r = rig(
+      extra: (name, params) =>
+          name == 'file.stat' && params['path'] == '/etc/config/parental'
+          ? CoreError.notFound()
+          : null,
+    );
+    await r.w.save(person(limit: 60), const RouterConfigs());
+    expect(r.ubus.names, containsAllInOrder(['file.write', 'uci.add']));
+    final write = r.ubus.log.singleWhere((c) => c.name == 'file.write');
+    expect(write.params['append'], true);
+    expect(write.params['path'], '/etc/config/parental');
+  });
+
   test('a current guard is left alone', () async {
     final r = rig();
     await r.w.save(person(paused: true), const RouterConfigs());
     expect(r.ubus.names, isNot(contains('file.write')));
+  });
+
+  test('repairs a missing cron entry even with a current guard', () async {
+    final r = rig(
+      extra: (name, params) =>
+          name == 'file.read' && params['path'] == '/etc/crontabs/root'
+          ? {'data': '0 3 * * * /sbin/reboot\n'}
+          : null,
+    );
+    await r.w.installGuard();
+    final write = r.ubus.log.singleWhere((c) => c.name == 'file.write');
+    expect(write.params['data'], '0 3 * * * /sbin/reboot\n$guardCron\n');
   });
 
   test('guard script fixes the old bugs', () {

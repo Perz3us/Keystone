@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1
+
+- Fixed a timeout that left the speed test stuck on "Finding a server" after the router finished
+- A new speedometer shows download and upload speeds as the test runs
+- A power cut or router restart no longer resets the time used toward a daily limit. If you already use parental controls, open any profile and tap Save once after updating
+
 ## 2.0.0
 
 - Keystone is rebuilt from the ground up, with the same features, and screens load faster

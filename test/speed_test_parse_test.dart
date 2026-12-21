@@ -80,6 +80,14 @@ void main() {
     expect(p.error, isNull);
   });
 
+  test('an unsuccessful exit after progress ends the test', () {
+    final p = SpeedTestProgress.parse(
+      '$_start\n$_down\n',
+      errors: 'Speed test exited with status 1\n',
+    );
+    expect(p.phase, SpeedPhase.failed);
+  });
+
   test('a half-written last line is ignored', () {
     final p = SpeedTestProgress.parse('$_start\n$_ping\n{"type":"downl');
     expect(p.phase, SpeedPhase.ping);

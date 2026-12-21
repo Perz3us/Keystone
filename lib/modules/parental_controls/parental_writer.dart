@@ -17,11 +17,11 @@ import 'parental_plan.dart';
 
 const guardPath = '/usr/bin/parental_guard';
 const guardCron = '* * * * * /bin/sh /usr/bin/parental_guard >/dev/null 2>&1';
-const guardVersion = 'PARENTAL_GUARD_VERSION=2';
+const guardVersion = 'PARENTAL_GUARD_VERSION=3';
 const conntrackPath = '/usr/sbin/conntrack';
 
 const guardScript = r'''#!/bin/sh
-PARENTAL_GUARD_VERSION=2
+PARENTAL_GUARD_VERSION=3
 [ -f /etc/config/parental ] || exit 0
 num() { v=$(echo "${1:-$2}" | sed 's/^0*\([0-9]\)/\1/'); case "$v" in ''|*[!0-9]*) echo "$2";; *) echo "$v";; esac; }
 TODAY=$(date +%Y%m%d)
@@ -63,14 +63,27 @@ for sec in $(uci -q show parental | sed -n 's/^parental\.\([^.=]*\)=profile$/\1/
   limit=$(num "$(uci -q get parental.$sec.daily_time_limit_minutes)" 0)
   if [ "$limit" -gt 0 ]; then
     f=/tmp/parental_used_$sec
+    saved=/etc/parental_used_$sec
+    prev=$(cat "$saved" 2>/dev/null)
+    day=$(num "${prev%%:*}" 0)
     used=0
-    if [ -f "$f" ]; then c=$(cat "$f"); [ "${c%%:*}" = "$TODAY" ] && used=$(num "${c#*:}" 0); fi
-    if [ "$paused" != "1" ] && [ "$sched" = "0" ]; then
+    if [ "$day" -ge "$TODAY" ]; then used=$(num "${prev#*:}" 0); fi
+    if [ -f "$f" ]; then
+      c=$(cat "$f")
+      if [ "${c%%:*}" = "$TODAY" ]; then
+        live=$(num "${c#*:}" 0)
+        [ "$live" -gt "$used" ] && used=$live
+      fi
+    fi
+    if [ "$used" -lt "$limit" ] && [ "$paused" != "1" ] && [ "$sched" = "0" ]; then
       for m in $macs; do
         if ip neigh show 2>/dev/null | grep -i "lladdr $m " | grep -qE 'REACHABLE|DELAY'; then used=$(( used + 1 )); break; fi
       done
     fi
     echo "$TODAY:$used" > "$f"
+    if [ "$day" -le "$TODAY" ] && [ "$used" -gt 0 ] && [ "$prev" != "$TODAY:$used" ]; then
+      echo "$TODAY:$used" > "$saved.new" && mv -f "$saved.new" "$saved"
+    fi
     [ "$used" -ge "$limit" ] && quota=1
   fi
   block=0
@@ -216,12 +229,17 @@ class ParentalWriter {
       await Future<void>.delayed(_reviewerDelay);
       return ApplyResult.done;
     }
-    return _run(ParentalPlan.remove(id, have));
+    return _run(ParentalPlan.remove(id, have), removing: true);
   }
 
-  Future<ApplyResult> _run(List<UciOp> ops, {Future<void> Function()? after}) {
+  Future<ApplyResult> _run(
+    List<UciOp> ops, {
+    bool removing = false,
+    Future<void> Function()? after,
+  }) {
     final bus = _bus;
     return queue.run(() async {
+      if (!removing) await installGuard();
       if (ops.isEmpty) return ApplyResult.done;
       final uci = Uci(bus);
       final configs = {for (final o in ops) o.config}.toList();
@@ -244,7 +262,6 @@ class ParentalWriter {
         if (configs.contains('firewall')) await _rc('firewall', 'reload');
         if (configs.contains('dhcp')) await _rc('dnsmasq', 'restart');
         if (after != null) await after().then((_) {}, onError: (Object _) {});
-        await installGuard().then((_) {}, onError: (Object _) {});
       }
       return result;
     });
@@ -284,8 +301,11 @@ class ParentalWriter {
     try {
       final data = (await _bus.call('file', 'read', {'path': path}))['data'];
       return data is String ? data : null;
-    } catch (_) {
-      return null;
+    } on CoreError catch (e) {
+      if (e.kind == CoreErrorKind.notFound) return null;
+      final stat = await _bus.call('file', 'stat', {'path': path});
+      if (stat['size'] == 0) return '';
+      rethrow;
     }
   }
 
@@ -322,15 +342,30 @@ class ParentalWriter {
   }
 
   Future<void> installGuard() async {
+    const config = '/etc/config/parental';
+    try {
+      await _bus.call('file', 'stat', {'path': config});
+    } on CoreError catch (e) {
+      if (e.kind != CoreErrorKind.notFound) rethrow;
+      await _bus.call('file', 'write', {
+        'path': config,
+        'append': true,
+        'data': '\n',
+        'mode': 384,
+      });
+    }
     final current = await _read(guardPath);
-    if (current != null && current.contains(guardVersion)) return;
-    await _bus.call('file', 'write', {
-      'path': guardPath,
-      'data': guardScript,
-      'mode': 493,
-    });
     final tab = await _read('/etc/crontabs/root') ?? '';
     final next = crontabWithGuard(tab);
+    if (current != guardScript) {
+      await _bus.call('file', 'write', {
+        'path': guardPath,
+        'data': guardScript,
+        'mode': 493,
+      });
+    } else if (next == tab) {
+      return;
+    }
     if (next != tab) {
       await _bus.call('file', 'write', {
         'path': '/etc/crontabs/root',
